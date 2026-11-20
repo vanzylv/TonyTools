@@ -1,0 +1,47 @@
+# TonyTools
+
+Vickus's personal World of Warcraft addon for WoW Forever (interface 16001).
+
+## Install
+
+Copy this folder to:
+
+```
+C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\TonyTools
+```
+
+Type `/tony` in game for settings.
+
+## Features
+
+- **Hunter warnings:** no aspect, low ammo, no pet or dead pet.
+- **Any class:** fishing pole equipped in combat, not Well Fed.
+- **Aspect icon:** movable and lockable. Flashes red in combat with Aspect of the Cheetah or Pack.
+- **Data bar:** across the top of the screen (width adjustable).
+  - **Guild:** members online. Click opens the guild window.
+  - **Bags:** free bag slots. Click opens bags.
+  - **Quests:** quest count out of the cap, plus how many are complete.
+  - **Professions:** one field per profession, with a "Train" alert.
+  - **Durability:** overall and the most damaged item.
+  - **Todo:** item count.
+  - **Hearthstone:** cooldown. Click uses it.
+  - **Right-click:** right-click anywhere on the bar for settings.
+- **XP bar:** thin bar under the data bar showing XP, rested XP, completed-quest XP and 20 ticks.
+- **Todo list:** opened from the minimap button.
+- **Masque support:** the bar icons and aspect icon can be skinned in Masque under *TonyTools*.
+
+## Commands
+
+```
+/tony                 open settings
+/tony bar [width%]    toggle the data bar, or set its width
+/tony xp              toggle the XP bar
+/tony todo [text]     open the todo list, or add an item
+/tony fed             toggle the Well Fed warning
+/tony cheetah         toggle the Cheetah/Pack combat flash
+/tony aspecticon [n]  toggle the aspect icon, or set its size
+/tony buffs           list your buffs (debugging)
+/tony debug           profession/data bar diagnostics
+/tony resetpos        reset frame positions
+/tony lock | unlock
+```

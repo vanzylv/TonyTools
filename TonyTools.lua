@@ -1,0 +1,1904 @@
+-- TonyTools: Vickus's bespoke WoW Classic toolkit
+-- Module 1: Hunter (aspect, low ammo and pet warnings; current aspect icon)
+-- Todo list, toggled from the minimap button
+-- Data bar along the top (guild, bags, quests, professions, durability, todo, hearth) + XP bar
+-- Any class: fishing pole equipped in combat
+-- /tony opens the settings window
+
+local ADDON = ...
+
+local defaults = {
+    aspect           = true,   -- warn when no aspect is active
+    aspectCombatOnly = false,  -- only show the aspect warning in combat
+    ammo             = true,   -- warn when ammo is low
+    ammoThreshold    = 200,    -- warn at or below this many
+    pet              = true,   -- warn when no pet is out (or it's dead)
+    aspectIcon       = true,   -- show an icon of the current aspect
+    aspectIconSize   = 40,     -- aspect icon size in pixels
+    cheetahFlash     = true,   -- flash the aspect icon red in combat with Cheetah or Pack
+    fishing          = true,   -- warn when a fishing pole is equipped in combat
+    wellFed          = true,   -- warn when the Well Fed buff is missing
+    wellFedCombatOnly = false, -- only show the Well Fed warning in combat
+    sound            = true,   -- play a sound when a warning appears
+    profs            = true,   -- show professions on the data bar
+    profsOnlyTrain   = false,  -- only list professions that can be trained
+    bar              = true,   -- data bar along the top of the screen
+    barWidth         = 66,     -- data bar width, % of the screen
+    barGuild         = true,
+    barBags          = true,
+    barQuests        = true,
+    barDurability    = true,
+    barTodo          = true,
+    barHearth        = true,
+    xpBar            = true,   -- thin XP bar under the data bar
+    barPush          = true,   -- move the buffs down so the bar doesn't cover them
+    minimap          = true,   -- show the minimap button (todo list)
+    minimapAngle     = 200,    -- minimap button position, degrees around the minimap
+    locked           = true,
+    point            = nil,    -- saved warning position
+    profPoint        = nil,    -- saved profession display position
+    aspectPoint      = nil,    -- saved aspect icon position
+}
+
+local db
+local _, playerClass = UnitClass("player")
+local Update -- forward declaration
+
+------------------------------------------------------------
+-- API helpers (work across client API versions)
+------------------------------------------------------------
+local function SpellName(id)
+    if GetSpellInfo then return (GetSpellInfo(id)) end
+    if C_Spell and C_Spell.GetSpellInfo then
+        local info = C_Spell.GetSpellInfo(id)
+        return info and info.name
+    end
+end
+
+local function BuffName(unit, i)
+    if UnitBuff then return (UnitBuff(unit, i)) end
+    if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
+        local a = C_UnitAuras.GetBuffDataByIndex(unit, i)
+        return a and a.name
+    end
+end
+
+local function BuffInfo(unit, i)
+    if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
+        local a = C_UnitAuras.GetBuffDataByIndex(unit, i)
+        if a then return a.name, a.icon, a.spellId end
+        return nil
+    end
+    if UnitBuff then
+        local name, icon, _, _, _, _, _, _, _, spellId = UnitBuff(unit, i)
+        return name, icon, spellId
+    end
+end
+
+local function Print(msg)
+    DEFAULT_CHAT_FRAME:AddMessage("|cffabd473TonyTools|r: " .. msg)
+end
+
+------------------------------------------------------------
+-- Warning display
+------------------------------------------------------------
+local warn = CreateFrame("Frame", "TonyToolsWarningFrame", UIParent)
+warn:SetSize(400, 106)
+warn:SetPoint("CENTER", UIParent, "CENTER", 0, 180)
+warn:SetMovable(true)
+warn:SetClampedToScreen(true)
+warn:RegisterForDrag("LeftButton")
+warn:SetScript("OnDragStart", warn.StartMoving)
+warn:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local p, _, rp, x, y = self:GetPoint()
+    db.point = { p, rp, x, y }
+end)
+
+local warnBg = warn:CreateTexture(nil, "BACKGROUND")
+warnBg:SetAllPoints()
+warnBg:SetColorTexture(0, 0, 0, 0.4)
+warnBg:Hide()
+
+local line1 = warn:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+line1:SetPoint("TOP", warn, "TOP", 0, -4)
+local line2 = warn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+line2:SetPoint("TOP", line1, "BOTTOM", 0, -4)
+local line3 = warn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+line3:SetPoint("TOP", line2, "BOTTOM", 0, -2)
+local line4 = warn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+line4:SetPoint("TOP", line3, "BOTTOM", 0, -2)
+
+local pulse = 0
+warn:SetScript("OnUpdate", function(self, elapsed)
+    if db and not db.locked then self:SetAlpha(1) return end
+    pulse = pulse + elapsed
+    self:SetAlpha(0.65 + 0.35 * math.abs(math.sin(pulse * 3)))
+end)
+
+------------------------------------------------------------
+-- Data bar along the top edge of the screen, with a thin XP bar under it.
+-- Field icons are skinned by Masque (group "TonyTools > Data Bar") like Bartender.
+------------------------------------------------------------
+local Masque = LibStub and LibStub("Masque", true)
+local BAR_H, XP_H = 22, 6
+local BAR_FONT = "Fonts\\ARIALN.TTF"
+local RefreshBar -- defined with the bar fields further down
+
+local function Gradient(tex, r1, g1, b1, a1, r2, g2, b2, a2)
+    -- vertical gradient (bottom colour, top colour); plain colour on clients without the new API
+    local ok = pcall(function()
+        tex:SetColorTexture(1, 1, 1, 1)
+        tex:SetGradient("VERTICAL", CreateColor(r1, g1, b1, a1), CreateColor(r2, g2, b2, a2))
+    end)
+    if not ok then tex:SetColorTexture((r1 + r2) / 2, (g1 + g2) / 2, (b1 + b2) / 2, (a1 + a2) / 2) end
+end
+
+local bar = CreateFrame("Frame", "TonyToolsDataBar", UIParent)
+bar:SetPoint("TOP", UIParent, "TOP", 0, 0)
+bar:SetSize(800, BAR_H) -- width set from db.barWidth (share of the screen) in ApplyBar
+bar:SetFrameStrata("MEDIUM")
+bar:Hide()
+
+local barBg = bar:CreateTexture(nil, "BACKGROUND")
+barBg:SetAllPoints()
+Gradient(barBg, 0.03, 0.03, 0.04, 0.92, 0.12, 0.12, 0.14, 0.92)
+
+local barTopShine = bar:CreateTexture(nil, "BORDER")
+barTopShine:SetPoint("TOPLEFT"); barTopShine:SetPoint("TOPRIGHT"); barTopShine:SetHeight(1)
+barTopShine:SetColorTexture(1, 1, 1, 0.06)
+
+local barLine = bar:CreateTexture(nil, "BORDER")
+barLine:SetPoint("BOTTOMLEFT"); barLine:SetPoint("BOTTOMRIGHT"); barLine:SetHeight(1)
+barLine:SetColorTexture(0.67, 0.83, 0.45, 0.5)
+
+-- thin side edges so the floating bar has clean ends
+for _, side in ipairs({ "LEFT", "RIGHT" }) do
+    local e = bar:CreateTexture(nil, "BORDER")
+    e:SetPoint("TOP" .. side); e:SetPoint("BOTTOM" .. side); e:SetWidth(1)
+    e:SetColorTexture(1, 1, 1, 0.08)
+end
+
+-- right-click empty space on the bar for settings (TogglePanel is set up later)
+bar:EnableMouse(true)
+bar:SetScript("OnMouseUp", function(_, button)
+    if button == "RightButton" and SlashCmdList.TONYTOOLS then SlashCmdList.TONYTOOLS("") end
+end)
+
+local barMasque = Masque and Masque:Group("TonyTools", "Data Bar")
+local fields = {}
+
+-- A field: clickable area with a Masque-skinned icon and a line of text
+local function NewField(key, icon, secure)
+    local f = CreateFrame("Button", "TonyToolsBar_" .. key, bar, secure and "SecureActionButtonTemplate" or nil)
+    f:SetHeight(BAR_H - 1)
+    if secure then
+        f:RegisterForClicks("AnyUp", "AnyDown") -- newer clients fire secure clicks on key-down
+    else
+        f:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    end
+    local hl = f:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.06)
+
+    local ib = CreateFrame("Button", nil, f)
+    ib:SetSize(16, 16)
+    ib:SetPoint("LEFT", f, "LEFT", 8, 0)
+    ib:EnableMouse(false)
+    ib.icon = ib:CreateTexture(nil, "BACKGROUND")
+    ib.icon:SetAllPoints()
+    ib.icon:SetTexture(icon)
+    f.ib = ib
+
+    f.text = f:CreateFontString(nil, "OVERLAY")
+    f.text:SetFont(BAR_FONT, 12, "")
+    f.text:SetShadowOffset(1, -1)
+    f.text:SetShadowColor(0, 0, 0, 1)
+    f.text:SetPoint("LEFT", ib, "RIGHT", 6, 0)
+    f.text:SetJustifyH("LEFT")
+
+    local div = f:CreateTexture(nil, "BORDER")
+    div:SetWidth(1)
+    div:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, -5)
+    div:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 5)
+    div:SetColorTexture(1, 1, 1, 0.08)
+    f.div = div
+
+    fields[key] = f
+    return f
+end
+
+-- Hand the icon to Masque, or give it a simple cropped look with a thin border
+local function SkinIcon(ib, group)
+    if group then
+        ib:SetNormalTexture("Interface\\Buttons\\UI-Quickslot2")
+        group:AddButton(ib, { Icon = ib.icon, Normal = ib:GetNormalTexture(), Cooldown = ib.cd })
+    else
+        ib.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        local b = ib:CreateTexture(nil, "BACKGROUND", nil, -8)
+        b:SetPoint("TOPLEFT", -1, 1)
+        b:SetPoint("BOTTOMRIGHT", 1, -1)
+        b:SetColorTexture(0, 0, 0, 1)
+    end
+end
+
+-- XP bar: current XP, rested (behind) and completed-quest XP (on top), 20 bubble ticks
+local xp = CreateFrame("Frame", "TonyToolsXPBar", bar)
+xp:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, 0)
+xp:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, 0)
+xp:SetHeight(XP_H)
+xp:EnableMouse(true)
+
+local xpBg = xp:CreateTexture(nil, "BACKGROUND")
+xpBg:SetAllPoints()
+xpBg:SetColorTexture(0.02, 0.02, 0.03, 0.85)
+
+local function XPLayer(sub, r, g, b, a)
+    local t = xp:CreateTexture(nil, "ARTWORK", nil, sub)
+    t:SetPoint("TOPLEFT"); t:SetPoint("BOTTOMLEFT")
+    t:SetWidth(1)
+    Gradient(t, r * 0.6, g * 0.6, b * 0.6, a, r, g, b, a)
+    t:Hide()
+    return t
+end
+local xpRested = XPLayer(1, 0.30, 0.55, 1.00, 0.45) -- light blue, behind
+local xpFill   = XPLayer(2, 0.62, 0.25, 0.85, 1.00) -- purple: XP you have
+local xpQuest  = XPLayer(3, 1.00, 0.78, 0.15, 0.95) -- gold: completed quests not handed in
+
+local xpTicks = {}
+for i = 1, 19 do
+    local t = xp:CreateTexture(nil, "OVERLAY")
+    t:SetWidth(1)
+    t:SetPoint("TOP", xp, "TOP")
+    t:SetPoint("BOTTOM", xp, "BOTTOM")
+    t:SetColorTexture(0, 0, 0, 0.55)
+    xpTicks[i] = t
+end
+
+local xpEdge = xp:CreateTexture(nil, "OVERLAY")
+xpEdge:SetPoint("BOTTOMLEFT"); xpEdge:SetPoint("BOTTOMRIGHT"); xpEdge:SetHeight(1)
+xpEdge:SetColorTexture(0, 0, 0, 0.8)
+
+------------------------------------------------------------
+-- Aspect icon (hunter): shows the aspect currently active
+------------------------------------------------------------
+local aspectFrame = CreateFrame("Button", "TonyToolsAspectIcon", UIParent)
+aspectFrame:SetSize(40, 40)
+aspectFrame:SetFrameStrata("MEDIUM")
+aspectFrame:SetMovable(true)
+aspectFrame:SetClampedToScreen(true)
+aspectFrame:RegisterForDrag("LeftButton")
+aspectFrame:SetScript("OnDragStart", aspectFrame.StartMoving)
+aspectFrame:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local p, _, rp, x, y = self:GetPoint()
+    db.aspectPoint = { p, rp, x, y }
+end)
+aspectFrame:Hide()
+
+local aspectBorder = aspectFrame:CreateTexture(nil, "BACKGROUND")
+aspectBorder:SetPoint("TOPLEFT", -2, 2)
+aspectBorder:SetPoint("BOTTOMRIGHT", 2, -2)
+aspectBorder:SetColorTexture(0, 0, 0, 0.9)
+
+local aspectTex = aspectFrame:CreateTexture(nil, "ARTWORK")
+aspectTex:SetAllPoints()
+aspectTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+-- red flash overlay (Cheetah in combat)
+local aspectFlash = aspectFrame:CreateTexture(nil, "OVERLAY")
+aspectFlash:SetAllPoints()
+aspectFlash:SetColorTexture(1, 0, 0, 1)
+aspectFlash:SetBlendMode("ADD")
+aspectFlash:SetAlpha(0)
+
+local flashing, flashT, recheckT = false, 0, 0
+local UpdateAspectIcon -- defined with the hunter checks
+aspectFrame:SetScript("OnUpdate", function(self, elapsed)
+    -- re-check the aspect several times a second so the flash never sticks
+    recheckT = recheckT + elapsed
+    if recheckT >= 0.2 then
+        recheckT = 0
+        if db and UpdateAspectIcon then UpdateAspectIcon() end
+    end
+    if not flashing then return end
+    flashT = flashT + elapsed
+    local a = math.abs(math.sin(flashT * 5))
+    aspectFlash:SetAlpha(0.15 + 0.6 * a)
+    aspectBorder:SetColorTexture(0.4 + 0.6 * a, 0, 0, 1)
+end)
+
+local function SetFlashing(on)
+    if on == flashing then return end
+    flashing, flashT = on, 0
+    if not on then aspectFlash:SetAlpha(0) end
+end
+
+local aspectLabel = aspectFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+aspectLabel:SetPoint("TOP", aspectFrame, "BOTTOM", 0, -3)
+
+local aspectCurrent -- name of the active aspect, for the tooltip
+aspectFrame:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:AddLine("|cffabd473TonyTools|r aspect")
+    GameTooltip:AddLine(aspectCurrent or "No aspect active", 1, 1, 1)
+    GameTooltip:AddLine("Drag to move. Lock in /tony.", 0.8, 0.8, 0.8)
+    GameTooltip:Show()
+end)
+aspectFrame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+-- Masque skin for the aspect icon (its own group, "TonyTools > Aspect Icon")
+local aspectMasque = Masque and Masque:Group("TonyTools", "Aspect Icon")
+if aspectMasque then
+    aspectFrame:SetNormalTexture("Interface\\Buttons\\UI-Quickslot2")
+    aspectMasque:AddButton(aspectFrame, { Icon = aspectTex, Normal = aspectFrame:GetNormalTexture() })
+    aspectBorder:SetAlpha(0) -- the skin draws the border
+end
+local aspectSkinSize
+
+local function ApplyLock()
+    warn:EnableMouse(not db.locked)
+    aspectFrame:EnableMouse(not db.locked)
+    if db.locked then warnBg:Hide() else warnBg:Show() end
+end
+
+local function RestorePosition()
+    warn:ClearAllPoints()
+    if db.point then
+        warn:SetPoint(db.point[1], UIParent, db.point[2], db.point[3], db.point[4])
+    else
+        warn:SetPoint("CENTER", UIParent, "CENTER", 0, 180)
+    end
+    aspectFrame:ClearAllPoints()
+    if db.aspectPoint then
+        aspectFrame:SetPoint(db.aspectPoint[1], UIParent, db.aspectPoint[2], db.aspectPoint[3], db.aspectPoint[4])
+    else
+        aspectFrame:SetPoint("CENTER", UIParent, "CENTER", -120, -160)
+    end
+end
+
+-- Profession names (primary and secondary)
+local PROFESSIONS = {
+    ["Alchemy"]=true, ["Blacksmithing"]=true, ["Enchanting"]=true, ["Engineering"]=true,
+    ["Herbalism"]=true, ["Leatherworking"]=true, ["Mining"]=true, ["Skinning"]=true,
+    ["Tailoring"]=true, ["Jewelcrafting"]=true, ["Inscription"]=true,
+    ["First Aid"]=true, ["Cooking"]=true, ["Fishing"]=true,
+}
+local PROF_HEADERS = { ["Professions"]=true, ["Secondary Skills"]=true }
+
+-- To train past a cap: skill needed and character level needed
+local NEXT_RANK = {
+    [75]  = { name = "Journeyman", skill = 50,  level = 10 },
+    [150] = { name = "Expert",     skill = 125, level = 20 },
+    [225] = { name = "Artisan",    skill = 200, level = 35 },
+}
+
+local announced = {} -- professions already announced as trainable this session
+
+local profSource = "none" -- which API found the professions (for /tony debug)
+
+local function ReadSkillLines()
+    local list = {}
+    if not GetNumSkillLines or not GetSkillLineInfo then return list end
+    local underProf = false
+    for i = 1, (GetNumSkillLines() or 0) do
+        local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
+        rank, maxRank = tonumber(rank), tonumber(maxRank)
+        if isHeader then
+            underProf = PROF_HEADERS[name] or false
+        elseif name and (underProf or PROFESSIONS[name]) and maxRank and maxRank > 0 then
+            list[#list + 1] = { name = name, rank = rank or 0, max = maxRank }
+        end
+    end
+    return list
+end
+
+local function ReadProfessionAPI()
+    local list = {}
+    if not GetProfessions or not GetProfessionInfo then return list end
+    local ids = { GetProfessions() }
+    for i = 1, 8 do
+        local idx = ids[i]
+        if idx then
+            local name, _, rank, maxRank = GetProfessionInfo(idx)
+            rank, maxRank = tonumber(rank), tonumber(maxRank)
+            if name and maxRank and maxRank > 0 then
+                list[#list + 1] = { name = name, rank = rank or 0, max = maxRank }
+            end
+        end
+    end
+    return list
+end
+
+local function GetProfessions_TT()
+    local ok, list = pcall(ReadSkillLines)
+    if ok and #list > 0 then profSource = "skill lines"; return list end
+    ok, list = pcall(ReadProfessionAPI)
+    if ok and #list > 0 then profSource = "profession API"; return list end
+    profSource = "none"
+    return {}
+end
+
+-- Snapshot of what the game reports, saved to TonyToolsDB for troubleshooting
+local function DumpProfDebug()
+    local d = { time = date and date("%H:%M:%S") or "", source = profSource, lines = {} }
+    d.hasSkillLineInfo = GetSkillLineInfo ~= nil
+    d.hasProfessions = GetProfessions ~= nil
+    if GetNumSkillLines and GetSkillLineInfo then
+        local ok, n = pcall(GetNumSkillLines)
+        d.numSkillLines = ok and n or ("error: " .. tostring(n))
+        if ok and n then
+            for i = 1, math.min(n, 40) do
+                local vals = { pcall(GetSkillLineInfo, i) }
+                local parts = {}
+                for j = 2, math.min(#vals, 10) do parts[#parts + 1] = tostring(vals[j]) end
+                d.lines[#d.lines + 1] = table.concat(parts, " | ")
+            end
+        end
+    end
+    if GetProfessions then
+        local ids = { pcall(GetProfessions) }
+        local parts = {}
+        for j = 1, 8 do parts[#parts + 1] = tostring(ids[j]) end
+        d.professionIds = table.concat(parts, ", ")
+    end
+    db.profDebug = d
+end
+
+-- Equipped gear durability: overall % and the most damaged item's %
+local function GetDurability()
+    local cur, max, lowest = 0, 0, nil
+    for slot = 1, 19 do
+        local c, m = GetInventoryItemDurability(slot)
+        if c and m and m > 0 then
+            cur, max = cur + c, max + m
+            local pct = c / m * 100
+            if not lowest or pct < lowest then lowest = pct end
+        end
+    end
+    if max == 0 then return nil end
+    return cur / max * 100, lowest
+end
+
+local function DurColour(pct)
+    if pct <= 25 then return "ff2020" elseif pct <= 50 then return "ffa020" end
+    return "20ff20"
+end
+
+local UpdateProfsInner
+local reportedError = false
+local function UpdateProfs(levelOverride)
+    if not db then return end
+    local ok, err = pcall(UpdateProfsInner, levelOverride)
+    if not ok then
+        db.profError = tostring(err)
+        if not reportedError then
+            reportedError = true
+            Print("|cffff2020data bar error:|r " .. tostring(err))
+        end
+    end
+end
+
+local profList = {} -- shared with the data bar
+UpdateProfsInner = function(levelOverride)
+    wipe(profList)
+    if not db.profs then RefreshBar() return end
+
+    local level = levelOverride or UnitLevel("player")
+    for _, p in ipairs(GetProfessions_TT()) do
+        local nxt = NEXT_RANK[p.max]
+        local status, canTrain = "", false
+        if nxt and p.rank >= nxt.skill and level >= nxt.level then
+            status = "|cff20ff20Train " .. nxt.name .. "!|r"
+            canTrain = true
+        elseif nxt and p.rank >= nxt.skill then
+            status = "|cff9d9d9d" .. nxt.name .. " at lvl " .. nxt.level .. "|r"
+        elseif p.rank >= p.max and p.max < 300 then
+            status = "|cffff8020capped|r"
+        elseif p.max >= 300 and p.rank >= 300 then
+            status = "|cffffd100max|r"
+        end
+
+        if canTrain and not announced[p.name] then
+            announced[p.name] = true
+            Print(("%s can train %s now."):format(p.name, nxt.name))
+            if db.sound then PlaySound(SOUNDKIT and SOUNDKIT.UI_QUEST_ROLLING_FORWARD_01 or 5274, "Master") end
+        elseif not canTrain then
+            announced[p.name] = nil
+        end
+
+        p.status, p.canTrain = status, canTrain
+        profList[#profList + 1] = p
+    end
+    RefreshBar()
+end
+
+------------------------------------------------------------
+-- Hunter checks
+------------------------------------------------------------
+-- Rank 1 IDs; names cover every rank
+local ASPECT_IDS = {
+    13165, -- Hawk
+    13163, -- Monkey
+    5118,  -- Cheetah
+    13159, -- Pack
+    13161, -- Beast
+    20043, -- Wild
+}
+local aspectNames = {}
+
+local function BuildAspectNames()
+    for _, id in ipairs(ASPECT_IDS) do
+        local n = SpellName(id)
+        if n then aspectNames[n] = true end
+    end
+end
+
+local function KnowsAnAspect()
+    for _, id in ipairs(ASPECT_IDS) do
+        if IsPlayerSpell(id) then return true end
+    end
+    return false
+end
+
+local function HasAspect()
+    for i = 1, 40 do
+        local name = BuffName("player", i)
+        if not name then return false end
+        if aspectNames[name] then return true end
+    end
+    return false
+end
+
+local CHEETAH, PACK = 5118, 13159
+local cheetahName, packName
+
+local function SpellIcon(id)
+    if GetSpellTexture then return GetSpellTexture(id) end
+    if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(id) end
+end
+
+-- Last aspect cast, from UNIT_SPELLCAST_SUCCEEDED (backup for buff reads)
+local lastCast -- { name, icon, t }
+
+-- Diagnostic log saved to TonyToolsDB.aspectLog (read after /reload)
+local lastLogged
+local function AspectLog(msg)
+    if msg == lastLogged then return end
+    lastLogged = msg
+    db.aspectLog = db.aspectLog or {}
+    local log = db.aspectLog
+    log[#log + 1] = (date and date("%H:%M:%S") or "") .. string.format(" t=%.1f ", GetTime and GetTime() or 0) .. msg
+    while #log > 60 do table.remove(log, 1) end
+end
+
+-- Scan buffs for an aspect. Returns name, icon, spellId, scanOk
+local function ScanAspect()
+    local ok, name, icon, spellId = pcall(function()
+        for i = 1, 40 do
+            local n, ic, id = BuffInfo("player", i)
+            if not n then return nil end
+            if aspectNames[n] or id == CHEETAH or id == PACK then return n, ic, id end
+        end
+    end)
+    if not ok then return nil, nil, nil, false, name end -- name holds the error
+    return name, icon, spellId, true
+end
+
+-- Active aspect: buff scan, overridden by a fresh cast if the buffs haven't caught up
+local function ActiveAspect()
+    local name, icon, spellId, ok, err = ScanAspect()
+    local src = "buffs"
+    if not ok then
+        src = "cast (buff read failed: " .. tostring(err) .. ")"
+        if lastCast then name, icon, spellId = lastCast.name, lastCast.icon, nil else name = nil end
+    elseif lastCast and GetTime and GetTime() - lastCast.t < 2 and lastCast.name ~= name then
+        src = "cast (buffs said " .. tostring(name) .. ")"
+        name, icon, spellId = lastCast.name, lastCast.icon, nil
+    end
+    return name, icon, spellId, src
+end
+
+local function DangerName(name, spellId)
+    if spellId == CHEETAH or (name and name == cheetahName) then return "Cheetah" end
+    if spellId == PACK or (name and name == packName) then return "Pack" end
+end
+
+local NO_ASPECT_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
+
+local UpdateAspectIconInner
+local aspectErrReported = false
+UpdateAspectIcon = function()
+    local ok, err = pcall(UpdateAspectIconInner)
+    if not ok then
+        SetFlashing(false)
+        if db then AspectLog("ERROR " .. tostring(err)) end
+        if not aspectErrReported then
+            aspectErrReported = true
+            Print("|cffff2020aspect icon error:|r " .. tostring(err))
+        end
+    end
+end
+
+UpdateAspectIconInner = function()
+    if playerClass ~= "HUNTER" or not db.aspectIcon then SetFlashing(false); aspectFrame:Hide() return end
+    cheetahName = cheetahName or SpellName(CHEETAH)
+    packName = packName or SpellName(PACK)
+    local size = db.aspectIconSize or 40
+    if size ~= aspectSkinSize then
+        aspectSkinSize = size
+        aspectFrame:SetSize(size, size)
+        if aspectMasque then aspectMasque:ReSkin(aspectFrame) end
+    end
+    local name, icon, spellId, src = ActiveAspect()
+    aspectCurrent = name
+    local inCombat = UnitAffectingCombat("player") and true or false
+    if name then
+        aspectTex:SetTexture(icon or NO_ASPECT_ICON)
+        aspectTex:SetDesaturated(false)
+        aspectTex:SetVertexColor(1, 1, 1)
+        aspectBorder:SetColorTexture(0, 0, 0, 0.9)
+        local which = db.cheetahFlash and inCombat and DangerName(name, spellId)
+        SetFlashing(which and true or false)
+        AspectLog(("aspect=%s id=%s via %s combat=%s flash=%s"):format(
+            tostring(name), tostring(spellId), src, tostring(inCombat), tostring(which or false)))
+        if which then
+            aspectLabel:SetText("|cffff2020" .. which:upper() .. " IN COMBAT|r")
+            if not aspectFrame.warned and db.sound then
+                PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master")
+            end
+            aspectFrame.warned = true
+        else
+            aspectFrame.warned = nil
+            aspectLabel:SetText(db.locked and "" or "|cffabd473Aspect icon|r")
+        end
+        aspectFrame:Show()
+    elseif KnowsAnAspect() or not db.locked then
+        SetFlashing(false); aspectFrame.warned = nil
+        AspectLog(("aspect=none via %s combat=%s"):format(src, tostring(inCombat)))
+        -- no aspect up: red-edged question mark so it's obvious
+        aspectTex:SetTexture(NO_ASPECT_ICON)
+        aspectTex:SetDesaturated(true)
+        aspectTex:SetVertexColor(0.8, 0.8, 0.8)
+        aspectBorder:SetColorTexture(0.9, 0.1, 0.1, 0.9)
+        aspectLabel:SetText(db.locked and "|cffff2020no aspect|r" or "|cffabd473Aspect icon|r")
+        aspectFrame:Show()
+    else
+        SetFlashing(false)
+        aspectFrame:Hide()
+    end
+end
+
+-- Well Fed check (any class). Returns "fed", "eating" or "hungry"; nil if buffs can't be read
+local WELL_FED_NAMES = { ["Well Fed"] = true }
+local EATING_NAMES = { ["Food"] = true, ["Food & Drink"] = true }
+local function FedState()
+    local ok, res = pcall(function()
+        local eating = false
+        for i = 1, 40 do
+            local n = BuffInfo("player", i)
+            if not n then break end
+            if WELL_FED_NAMES[n] then return "fed" end
+            if EATING_NAMES[n] then eating = true end
+        end
+        return eating and "eating" or "hungry"
+    end)
+    if ok then return res end
+end
+
+local function ShouldSuppress()
+    return UnitIsDeadOrGhost("player") or UnitOnTaxi("player")
+        or (IsMounted and IsMounted())
+        or (UnitInVehicle and UnitInVehicle("player"))
+end
+
+local AMMO_SLOT, RANGED_SLOT = 0, 18
+
+local function AmmoWarning()
+    if not GetInventoryItemID("player", RANGED_SLOT) then return nil end
+    if not GetInventoryItemID("player", AMMO_SLOT) then
+        return "|cffff2020NO AMMO EQUIPPED|r"
+    end
+    local count = GetInventoryItemCount("player", AMMO_SLOT) or 0
+    if count <= db.ammoThreshold then
+        local colour = count <= db.ammoThreshold / 2 and "ff2020" or "ffa020"
+        return ("|cff%sLOW AMMO: %d left|r"):format(colour, count)
+    end
+end
+
+local MAINHAND_SLOT = 16
+
+-- True when the main hand holds a fishing pole (weapon class 2, subclass 20)
+local function HasFishingPole()
+    local id = GetInventoryItemID("player", MAINHAND_SLOT)
+    if not id then return false end
+    local getInfo = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if not getInfo then return false end
+    local _, _, subType, _, _, classID, subClassID = getInfo(id)
+    if classID == 2 and subClassID == 20 then return true end
+    return subType == "Fishing Poles" or subType == "Fishing Pole"
+end
+
+local CALL_PET = 883
+
+local function PetWarning()
+    if not IsPlayerSpell(CALL_PET) then return nil end -- no pet until level 10
+    if not UnitExists("pet") then return "|cffff2020NO PET ACTIVE|r" end
+    if UnitIsDead("pet") then return "|cffff2020PET IS DEAD|r" end
+end
+
+------------------------------------------------------------
+-- Update loop
+------------------------------------------------------------
+local wasShowing = false
+
+Update = function()
+    if not db then return end
+    UpdateAspectIcon()
+    if not db.locked then
+        line1:SetText("|cffabd473TonyTools|r warnings")
+        line2:SetText("Drag me, then lock in /tony")
+        line3:SetText("")
+        line4:SetText("")
+        warn:Show()
+        return
+    end
+
+    local msgs = {}
+    -- any class: fishing pole still in hand when a fight starts
+    if db.fishing and UnitAffectingCombat("player") and not UnitIsDeadOrGhost("player")
+        and HasFishingPole() then
+        msgs[#msgs + 1] = "|cffff2020FISHING POLE EQUIPPED!|r"
+    end
+    -- any class: Well Fed missing (not while eating, dead, mounted or flying)
+    if db.wellFed and not ShouldSuppress()
+        and (not db.wellFedCombatOnly or UnitAffectingCombat("player"))
+        and FedState() == "hungry" then
+        msgs[#msgs + 1] = "|cffffa020NOT WELL FED|r"
+    end
+    if playerClass == "HUNTER" and not ShouldSuppress() then
+        if db.aspect and KnowsAnAspect() and not ActiveAspect()
+            and (not db.aspectCombatOnly or InCombatLockdown()) then
+            msgs[#msgs + 1] = "|cffff2020NO ASPECT ACTIVE|r"
+        end
+        if db.ammo then
+            local w = AmmoWarning()
+            if w then msgs[#msgs + 1] = w end
+        end
+        if db.pet then
+            local w = PetWarning()
+            if w then msgs[#msgs + 1] = w end
+        end
+    end
+
+    if #msgs > 0 then
+        line1:SetText(msgs[1])
+        line2:SetText(msgs[2] or "")
+        line3:SetText(msgs[3] or "")
+        line4:SetText(msgs[4] or "")
+        warn:Show()
+        if not wasShowing and db.sound then
+            PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master")
+        end
+        wasShowing = true
+    else
+        warn:Hide()
+        wasShowing = false
+    end
+end
+
+
+------------------------------------------------------------
+-- Todo list (toggled from the minimap button)
+------------------------------------------------------------
+local ROW_H, TODO_W = 22, 280
+local todoRows = {}
+
+local todo = CreateFrame("Frame", "TonyToolsTodo", UIParent, "BasicFrameTemplateWithInset")
+todo:SetSize(TODO_W, 120)
+todo:SetPoint("RIGHT", UIParent, "RIGHT", -60, 60)
+todo:SetFrameStrata("MEDIUM")
+todo:SetMovable(true)
+todo:EnableMouse(true)
+todo:SetClampedToScreen(true)
+todo:RegisterForDrag("LeftButton")
+todo:SetScript("OnDragStart", todo.StartMoving)
+todo:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local p, _, rp, x, y = self:GetPoint()
+    db.todoPoint = { p, rp, x, y }
+end)
+todo:Hide()
+
+local todoTitle = todo:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+if todo.TitleBg then
+    todoTitle:SetPoint("CENTER", todo.TitleBg, "CENTER", 0, 0)
+else
+    todoTitle:SetPoint("TOP", todo, "TOP", 0, -5)
+end
+todoTitle:SetText("|cffabd473TonyTools|r todo")
+
+local todoEmpty = todo:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+todoEmpty:SetPoint("TOPLEFT", 16, -34)
+todoEmpty:SetText("Nothing to do. Add something below.")
+
+local todoInput = CreateFrame("EditBox", nil, todo, "InputBoxTemplate")
+todoInput:SetSize(TODO_W - 90, 20)
+todoInput:SetPoint("BOTTOMLEFT", 20, 12)
+todoInput:SetAutoFocus(false)
+todoInput:SetMaxLetters(80)
+
+local todoAdd = CreateFrame("Button", nil, todo, "UIPanelButtonTemplate")
+todoAdd:SetSize(54, 22)
+todoAdd:SetPoint("LEFT", todoInput, "RIGHT", 6, 0)
+todoAdd:SetText("Add")
+
+local RefreshTodo
+
+local function RemoveTodo(i)
+    table.remove(db.todos, i)
+    PlaySound(SOUNDKIT and SOUNDKIT.IG_QUEST_LIST_COMPLETE or 878, "Master")
+    RefreshTodo()
+end
+
+local function GetRow(i)
+    local row = todoRows[i]
+    if row then return row end
+    row = CreateFrame("CheckButton", nil, todo, "UICheckButtonTemplate")
+    row:SetSize(24, 24)
+    row:SetPoint("TOPLEFT", 12, -28 - (i - 1) * ROW_H)
+    row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    row.text:SetPoint("LEFT", row, "RIGHT", 2, 0)
+    row.text:SetWidth(TODO_W - 60)
+    row.text:SetJustifyH("LEFT")
+    row.text:SetWordWrap(false)
+    row:SetScript("OnClick", function(self)
+        -- tick it, then let it vanish a moment later
+        self:Disable()
+        self.text:SetText("|cff20ff20" .. (db.todos[self.index] or "") .. "|r")
+        C_Timer.After(0.35, function() RemoveTodo(self.index) end)
+    end)
+    todoRows[i] = row
+    return row
+end
+
+RefreshTodo = function()
+    if not db then return end
+    local n = #db.todos
+    for i = 1, math.max(n, #todoRows) do
+        local row = i <= n and GetRow(i) or todoRows[i]
+        if i <= n then
+            row.index = i
+            row:SetChecked(false)
+            row:Enable()
+            row.text:SetText(db.todos[i])
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+    if n == 0 then todoEmpty:Show() else todoEmpty:Hide() end
+    UpdateProfs() -- keeps the todo count under the professions current
+    todo:SetHeight(28 + math.max(n, 1) * ROW_H + 48)
+end
+
+local function AddTodo(text)
+    text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if text == "" then return end
+    db.todos[#db.todos + 1] = text
+    RefreshTodo()
+end
+
+local function SubmitTodo()
+    AddTodo(todoInput:GetText())
+    todoInput:SetText("")
+end
+todoInput:SetScript("OnEnterPressed", SubmitTodo)
+todoInput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+todoAdd:SetScript("OnClick", SubmitTodo)
+todo:SetScript("OnShow", RefreshTodo)
+
+local function ToggleTodo()
+    if todo:IsShown() then todo:Hide() else todo:Show() end
+    db.todoOpen = todo:IsShown()
+end
+
+local function RestoreTodoPosition()
+    todo:ClearAllPoints()
+    if db.todoPoint then
+        todo:SetPoint(db.todoPoint[1], UIParent, db.todoPoint[2], db.todoPoint[3], db.todoPoint[4])
+    else
+        todo:SetPoint("RIGHT", UIParent, "RIGHT", -60, 60)
+    end
+end
+
+------------------------------------------------------------
+-- Data bar fields
+------------------------------------------------------------
+local TogglePanel -- defined with the settings window
+
+local PROF_ICONS = {
+    ["Alchemy"] = "Interface\\Icons\\Trade_Alchemy",
+    ["Blacksmithing"] = "Interface\\Icons\\Trade_BlackSmithing",
+    ["Enchanting"] = "Interface\\Icons\\Trade_Engraving",
+    ["Engineering"] = "Interface\\Icons\\Trade_Engineering",
+    ["Herbalism"] = "Interface\\Icons\\Spell_Nature_NatureTouchGrow",
+    ["Leatherworking"] = "Interface\\Icons\\INV_Misc_ArmorKit_17",
+    ["Mining"] = "Interface\\Icons\\Trade_Mining",
+    ["Skinning"] = "Interface\\Icons\\INV_Misc_Pelt_Wolf_01",
+    ["Tailoring"] = "Interface\\Icons\\Trade_Tailoring",
+    ["First Aid"] = "Interface\\Icons\\Spell_Holy_SealOfSacrifice",
+    ["Cooking"] = "Interface\\Icons\\INV_Misc_Food_15",
+    ["Fishing"] = "Interface\\Icons\\Trade_Fishing",
+}
+local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
+local HEARTH = 6948
+
+local function C(hex, s) return "|cff" .. hex .. s .. "|r" end
+
+local function FormatTime(sec)
+    sec = math.floor(sec + 0.5)
+    if sec >= 3600 then
+        return ("%d:%02d:%02d"):format(math.floor(sec / 3600), math.floor(sec % 3600 / 60), sec % 60)
+    end
+    return ("%d:%02d"):format(math.floor(sec / 60), sec % 60)
+end
+
+local function Short(n)
+    if n >= 10000 then return ("%.1fk"):format(n / 1000) end
+    return tostring(n)
+end
+
+-- Bags: free slots in normal bags (quivers and ammo pouches left out)
+local function BagSpace()
+    local numFree = (C_Container and C_Container.GetContainerNumFreeSlots) or GetContainerNumFreeSlots
+    local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+    if not numFree or not numSlots then return nil end
+    local free, total = 0, 0
+    for bag = 0, 4 do
+        local f, bagType = numFree(bag)
+        if f and (bagType == nil or bagType == 0) then
+            free = free + f
+            total = total + (numSlots(bag) or 0)
+        end
+    end
+    return free, total
+end
+
+-- Guild: online members (asks the server for a fresh roster now and then)
+local lastRoster = -100
+local function RequestRoster(force)
+    if not IsInGuild or not IsInGuild() then return end
+    local now = GetTime()
+    if not force and now - lastRoster < 15 then return end
+    lastRoster = now
+    if C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster()
+    elseif GuildRoster then GuildRoster() end
+end
+
+local function GuildOnline()
+    if not IsInGuild or not IsInGuild() then return nil end
+    local total = GetNumGuildMembers() or 0
+    local list = {}
+    for i = 1, total do
+        local name, _, _, level, _, zone, _, _, online, _, classFile = GetGuildRosterInfo(i)
+        if online and name then
+            list[#list + 1] = { name = Ambiguate and Ambiguate(name, "guild") or name,
+                level = level, zone = zone, classFile = classFile }
+        end
+    end
+    table.sort(list, function(a, b) return (a.level or 0) > (b.level or 0) end)
+    return #list, total, list
+end
+
+-- Quests: how many are in the log, the cap, and XP from completed ones
+local function QuestMax()
+    if C_QuestLog and C_QuestLog.GetMaxNumQuestsCanAccept then
+        local ok, n = pcall(C_QuestLog.GetMaxNumQuestsCanAccept)
+        if ok and n and n > 0 then return n end
+    end
+    return MAX_QUESTLOG_QUESTS or 40
+end
+
+local questCache = { count = 0, done = 0, xp = 0, t = -100 }
+local function ScanQuests()
+    local count, done, total = 0, 0, 0
+    local doneNames = {}
+    if not GetNumQuestLogEntries or not GetQuestLogTitle then return questCache end
+    local entries, numQuests = GetNumQuestLogEntries()
+    local selected = GetQuestLogSelection and GetQuestLogSelection()
+    for i = 1, entries or 0 do
+        local title, _, _, isHeader, _, isComplete, _, questID = GetQuestLogTitle(i)
+        if title and not isHeader then
+            count = count + 1
+            if isComplete == 1 or isComplete == true then
+                done = done + 1
+                local reward = 0
+                if GetQuestLogRewardXP then
+                    local ok, v = pcall(GetQuestLogRewardXP, questID)
+                    if ok and type(v) == "number" and v > 0 then
+                        reward = v
+                    elseif SelectQuestLogEntry then
+                        SelectQuestLogEntry(i)
+                        local ok2, v2 = pcall(GetQuestLogRewardXP)
+                        if ok2 and type(v2) == "number" then reward = v2 end
+                    end
+                end
+                total = total + reward
+                doneNames[#doneNames + 1] = { title = title, xp = reward }
+            end
+        end
+    end
+    if selected and SelectQuestLogEntry then SelectQuestLogEntry(selected) end
+    questCache = { count = numQuests or count, done = done, xp = total, list = doneNames, t = GetTime() }
+    return questCache
+end
+
+local function ItemCooldown(id)
+    if C_Container and C_Container.GetItemCooldown then return C_Container.GetItemCooldown(id) end
+    if GetItemCooldown then return GetItemCooldown(id) end
+end
+
+local function ItemCount(id)
+    if C_Item and C_Item.GetItemCount then return C_Item.GetItemCount(id) or 0 end
+    return GetItemCount and GetItemCount(id) or 0
+end
+
+local function AtMaxLevel()
+    local max = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or MAX_PLAYER_LEVEL or 60
+    return UnitLevel("player") >= max
+end
+
+------------------------------------------------------------
+-- Tooltip and click wiring
+------------------------------------------------------------
+local function TipOwner(self)
+    GameTooltip:SetOwner(self, "ANCHOR_NONE")
+    GameTooltip:ClearAllPoints()
+    GameTooltip:SetPoint("TOPLEFT", self, "BOTTOMLEFT", 0, -(XP_H + 4))
+end
+
+local function Wire(f)
+    f:SetScript("OnEnter", function(self)
+        if not self.tip then return end
+        TipOwner(self)
+        local ok, err = pcall(self.tip, self, GameTooltip)
+        if not ok then GameTooltip:AddLine(tostring(err), 1, 0.2, 0.2) end
+        GameTooltip:Show()
+    end)
+    f:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    if not f.secure then
+        f:SetScript("OnClick", function(self, button)
+            if button == "RightButton" then TogglePanel() return end
+            if self.click then
+                local ok, err = pcall(self.click, self)
+                if not ok then Print("|cffff2020" .. tostring(err) .. "|r") end
+            end
+        end)
+    end
+end
+
+local function Hint(tt, text)
+    tt:AddLine(" ")
+    tt:AddLine(text, 0.6, 0.6, 0.6)
+end
+
+-- Guild
+local fGuild = NewField("guild", "Interface\\Icons\\Spell_Holy_PrayerOfFortitude")
+SkinIcon(fGuild.ib, barMasque)
+fGuild.update = function()
+    local on = GuildOnline()
+    if not on then return C("9d9d9d", "No guild") end
+    return C("20ff20", on) .. C("b0b0b0", " online")
+end
+fGuild.click = function()
+    if ToggleGuildFrame then ToggleGuildFrame()
+    elseif ToggleFriendsFrame then ToggleFriendsFrame(3) end
+end
+fGuild.tip = function(self, tt)
+    RequestRoster()
+    local on, total, list = GuildOnline()
+    if not on then tt:AddLine("Not in a guild", 1, 1, 1) return end
+    tt:AddDoubleLine(GetGuildInfo and GetGuildInfo("player") or "Guild", ("%d / %d online"):format(on, total),
+        0.67, 0.83, 0.45, 1, 1, 1)
+    for i, m in ipairs(list) do
+        if i > 30 then tt:AddLine(("... and %d more"):format(#list - 30), 0.6, 0.6, 0.6) break end
+        local cc = RAID_CLASS_COLORS and m.classFile and RAID_CLASS_COLORS[m.classFile]
+        local r, g, b = 1, 1, 1
+        if cc then r, g, b = cc.r, cc.g, cc.b end
+        tt:AddDoubleLine(("%d  %s"):format(m.level or 0, m.name), m.zone or "", r, g, b, 0.7, 0.7, 0.7)
+    end
+    Hint(tt, "Click: guild window   Right-click: TonyTools settings")
+end
+Wire(fGuild)
+
+-- Bags
+local fBags = NewField("bags", "Interface\\Icons\\INV_Misc_Bag_08")
+SkinIcon(fBags.ib, barMasque)
+fBags.update = function()
+    local free, total = BagSpace()
+    if not free then return C("9d9d9d", "?") end
+    local col = free <= 3 and "ff2020" or free <= 8 and "ffa020" or "ffffff"
+    return C(col, free) .. C("b0b0b0", "/" .. total .. " free")
+end
+fBags.click = function()
+    if ToggleAllBags then ToggleAllBags() elseif OpenAllBags then OpenAllBags() end
+end
+fBags.tip = function(self, tt)
+    local free, total = BagSpace()
+    tt:AddLine("Bags", 0.67, 0.83, 0.45)
+    tt:AddDoubleLine("Free slots", ("%d of %d"):format(free or 0, total or 0), 1, 1, 1, 1, 1, 1)
+    tt:AddLine("Quiver and ammo pouch not counted", 0.6, 0.6, 0.6)
+    Hint(tt, "Click: open bags   Right-click: TonyTools settings")
+end
+Wire(fBags)
+
+-- Quests
+local fQuests = NewField("quests", "Interface\\Icons\\INV_Misc_Book_08")
+SkinIcon(fQuests.ib, barMasque)
+fQuests.update = function()
+    local q = questCache
+    local max = QuestMax()
+    local col = q.count >= max and "ff2020" or q.count >= max - 3 and "ffa020" or "ffffff"
+    local s = C(col, q.count) .. C("b0b0b0", "/" .. max)
+    if q.done > 0 then s = s .. C("ffc826", "  " .. q.done .. " done") end
+    return s
+end
+fQuests.click = function()
+    if ToggleQuestLog then ToggleQuestLog() elseif QuestLogFrame then
+        if QuestLogFrame:IsShown() then HideUIPanel(QuestLogFrame) else ShowUIPanel(QuestLogFrame) end
+    end
+end
+fQuests.tip = function(self, tt)
+    local q = ScanQuests()
+    tt:AddDoubleLine("Quests", ("%d / %d"):format(q.count, QuestMax()), 0.67, 0.83, 0.45, 1, 1, 1)
+    if q.done > 0 then
+        tt:AddLine(" ")
+        tt:AddDoubleLine("Ready to hand in", Short(q.xp) .. " XP", 1, 0.78, 0.15, 1, 0.78, 0.15)
+        for _, d in ipairs(q.list or {}) do
+            tt:AddDoubleLine("  " .. d.title, d.xp > 0 and (Short(d.xp) .. " XP") or "", 1, 1, 1, 0.8, 0.8, 0.8)
+        end
+    end
+    Hint(tt, "Click: quest log   Right-click: TonyTools settings")
+end
+Wire(fQuests)
+
+-- Professions: one field each, created as needed
+local profFields = {}
+local function ProfField(i)
+    local f = profFields[i]
+    if f then return f end
+    f = NewField("prof" .. i, QUESTION)
+    SkinIcon(f.ib, barMasque)
+    f.update = function(self)
+        local p = self.prof
+        local col = p.canTrain and "20ff20" or (p.rank >= p.max and p.max < 300) and "ff8020" or "ffd100"
+        local s = C(col, p.rank) .. C("b0b0b0", "/" .. p.max)
+        if p.canTrain then s = s .. C("20ff20", "  Train") end
+        return s
+    end
+    f.click = function()
+        if ToggleCharacter then ToggleCharacter("SkillFrame") end
+    end
+    f.tip = function(self, tt)
+        local p = self.prof
+        tt:AddDoubleLine(p.name, ("%d / %d"):format(p.rank, p.max), 0.67, 0.83, 0.45, 1, 1, 1)
+        if p.status and p.status ~= "" then tt:AddLine(p.status) end
+        Hint(tt, "Click: skills   Right-click: TonyTools settings")
+    end
+    Wire(f)
+    profFields[i] = f
+    return f
+end
+
+-- Durability
+local fDur = NewField("durability", "Interface\\Icons\\Trade_BlackSmithing")
+SkinIcon(fDur.ib, barMasque)
+fDur.update = function()
+    local overall, lowest = GetDurability()
+    if not overall then return C("9d9d9d", "-") end
+    local s = C(DurColour(overall), math.floor(overall) .. "%")
+    if lowest and lowest < overall - 0.5 then
+        s = s .. C("9d9d9d", " (") .. C(DurColour(lowest), math.floor(lowest) .. "%") .. C("9d9d9d", ")")
+    end
+    return s
+end
+fDur.click = function()
+    if ToggleCharacter then ToggleCharacter("PaperDollFrame") end
+end
+fDur.tip = function(self, tt)
+    local overall, lowest = GetDurability()
+    tt:AddLine("Durability", 0.67, 0.83, 0.45)
+    if overall then
+        tt:AddDoubleLine("Overall", math.floor(overall) .. "%", 1, 1, 1, 1, 1, 1)
+        tt:AddDoubleLine("Most damaged item", math.floor(lowest or overall) .. "%", 1, 1, 1, 1, 1, 1)
+    end
+    for slot = 1, 19 do
+        local c, m = GetInventoryItemDurability(slot)
+        if c and m and m > 0 and c < m then
+            local link = GetInventoryItemLink("player", slot)
+            tt:AddDoubleLine("  " .. (link or ("slot " .. slot)), math.floor(c / m * 100) .. "%", 1, 1, 1, 0.8, 0.8, 0.8)
+        end
+    end
+    Hint(tt, "Click: character   Right-click: TonyTools settings")
+end
+Wire(fDur)
+
+-- Todo
+local fTodo = NewField("todo", "Interface\\Icons\\INV_Misc_Note_01")
+SkinIcon(fTodo.ib, barMasque)
+fTodo.update = function()
+    local n = db.todos and #db.todos or 0
+    if n == 0 then return C("9d9d9d", "all done") end
+    return C("ffffff", n) .. C("b0b0b0", " todo")
+end
+fTodo.click = function() ToggleTodo() end
+fTodo.tip = function(self, tt)
+    tt:AddLine("Todo", 0.67, 0.83, 0.45)
+    if #db.todos == 0 then tt:AddLine("Nothing to do", 0.6, 0.6, 0.6) end
+    for _, t in ipairs(db.todos) do tt:AddLine("- " .. t, 1, 1, 1) end
+    Hint(tt, "Click: todo list   Right-click: TonyTools settings")
+end
+Wire(fTodo)
+
+-- Hearthstone: secure button (click uses it), pinned to the right end of the bar
+local fHearth = NewField("hearth", "Interface\\Icons\\INV_Misc_Rune_01", true)
+fHearth.secure = true
+fHearth:SetAttribute("type1", "item") -- left-click only; right-click opens settings below
+fHearth:SetAttribute("item", "item:" .. HEARTH)
+fHearth:HookScript("OnClick", function(_, button, down)
+    if button == "RightButton" and not down then TogglePanel() end
+end)
+fHearth.ib.cd = CreateFrame("Cooldown", nil, fHearth.ib, "CooldownFrameTemplate")
+fHearth.ib.cd:SetAllPoints()
+if fHearth.ib.cd.SetHideCountdownNumbers then fHearth.ib.cd:SetHideCountdownNumbers(true) end
+SkinIcon(fHearth.ib, barMasque)
+fHearth:SetWidth(96)
+fHearth:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
+fHearth.div:ClearAllPoints()
+fHearth.div:SetPoint("TOPLEFT", fHearth, "TOPLEFT", 0, -5)
+fHearth.div:SetPoint("BOTTOMLEFT", fHearth, "BOTTOMLEFT", 0, 5)
+fHearth.tip = function(self, tt)
+    if tt.SetItemByID then tt:SetItemByID(HEARTH) else tt:AddLine("Hearthstone", 1, 1, 1) end
+    if GetBindLocation then tt:AddDoubleLine("Bound to", GetBindLocation() or "?", 0.67, 0.83, 0.45, 1, 1, 1) end
+    Hint(tt, "Click: use Hearthstone   Right-click: TonyTools settings")
+end
+Wire(fHearth)
+
+local function UpdateHearth()
+    if not db or not db.bar or not db.barHearth then return end
+    local f = fHearth
+    if ItemCount(HEARTH) == 0 then
+        f.text:SetText(C("9d9d9d", "No hearth"))
+        f.ib.icon:SetDesaturated(true)
+        return
+    end
+    local start, dur = ItemCooldown(HEARTH)
+    local rem = (start and dur and start > 0 and dur > 1.5) and (start + dur - GetTime()) or 0
+    if rem > 0 then
+        f.text:SetText(C("ffa020", FormatTime(rem)))
+        f.ib.icon:SetDesaturated(true)
+        if f.cdStart ~= start then
+            f.cdStart = start
+            f.ib.cd:SetCooldown(start, dur)
+        end
+    else
+        f.text:SetText(C("20ff20", "Ready"))
+        f.ib.icon:SetDesaturated(false)
+        if f.cdStart then
+            f.cdStart = nil
+            if f.ib.cd.Clear then f.ib.cd:Clear() else f.ib.cd:SetCooldown(0, 0) end
+        end
+    end
+end
+
+-- XP bar values
+local function UpdateXP()
+    if not db or not db.bar or not db.xpBar or AtMaxLevel() then xp:Hide() return end
+    xp:Show()
+    local cur, max = UnitXP("player"), UnitXPMax("player")
+    if not max or max == 0 then return end
+    local rested = GetXPExhaustion and GetXPExhaustion() or 0
+    local quest = questCache.xp or 0
+    local w = xp:GetWidth()
+    local function Set(tex, from, to)
+        from, to = math.min(from, max), math.min(to, max)
+        local px = (to - from) / max * w
+        if px < 1 then tex:Hide() return end
+        tex:ClearAllPoints()
+        tex:SetPoint("TOPLEFT", xp, "TOPLEFT", from / max * w, 0)
+        tex:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", from / max * w, 0)
+        tex:SetWidth(px)
+        tex:Show()
+    end
+    Set(xpFill, 0, cur)
+    Set(xpRested, cur, cur + rested)
+    Set(xpQuest, cur, cur + quest)
+    for i, t in ipairs(xpTicks) do
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", xp, "TOPLEFT", w * i / 20, 0)
+        t:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", w * i / 20, 0)
+    end
+end
+
+xp:SetScript("OnSizeChanged", function() UpdateXP() end)
+xp:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_NONE")
+    GameTooltip:ClearAllPoints()
+    GameTooltip:SetPoint("TOP", self, "BOTTOM", 0, -4)
+    local cur, max = UnitXP("player"), UnitXPMax("player")
+    local rested = GetXPExhaustion and GetXPExhaustion() or 0
+    local q = questCache
+    GameTooltip:AddDoubleLine("Level " .. UnitLevel("player"), ("%s / %s  (%.1f%%)"):format(Short(cur), Short(max), cur / max * 100),
+        0.67, 0.83, 0.45, 1, 1, 1)
+    GameTooltip:AddDoubleLine("To level", Short(max - cur), 1, 1, 1, 1, 1, 1)
+    GameTooltip:AddDoubleLine("|cff9e40d9XP|r", Short(cur), 1, 1, 1, 1, 1, 1)
+    GameTooltip:AddDoubleLine("|cff4d8cffRested|r", rested > 0 and ("%s  (%.0f%% of level)"):format(Short(rested), rested / max * 100) or "none",
+        1, 1, 1, 1, 1, 1)
+    GameTooltip:AddDoubleLine("|cffffc826Completed quests|r", q.done > 0 and ("%s from %d quest%s"):format(Short(q.xp), q.done, q.done == 1 and "" or "s") or "none",
+        1, 1, 1, 1, 1, 1)
+    if q.xp > 0 and cur + q.xp >= max then
+        GameTooltip:AddLine("Handing in your quests will level you up!", 0.2, 1, 0.2)
+    end
+    GameTooltip:Show()
+end)
+xp:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+------------------------------------------------------------
+-- Layout, visibility and making room at the top of the screen
+------------------------------------------------------------
+RefreshBar = function()
+    if not db or not db.bar then return end
+    local x = 0
+    local function Place(f, on)
+        if not on then f:Hide() return end
+        f.text:SetText(f.update(f))
+        f:SetWidth(8 + 16 + 6 + math.ceil(f.text:GetStringWidth()) + 10)
+        f:ClearAllPoints()
+        f:SetPoint("LEFT", bar, "LEFT", x, 0)
+        x = x + f:GetWidth()
+        f:Show()
+    end
+    Place(fGuild, db.barGuild)
+    Place(fBags, db.barBags)
+    Place(fQuests, db.barQuests)
+    local shown = 0
+    if db.profs then
+        for _, p in ipairs(profList) do
+            if p.canTrain or not db.profsOnlyTrain then
+                shown = shown + 1
+                local f = ProfField(shown)
+                f.prof = p
+                f.ib.icon:SetTexture(PROF_ICONS[p.name] or QUESTION)
+                Place(f, true)
+            end
+        end
+    end
+    for i = shown + 1, #profFields do profFields[i]:Hide() end
+    Place(fDur, db.barDurability and GetDurability() ~= nil)
+    Place(fTodo, db.barTodo)
+    UpdateHearth()
+    UpdateXP()
+end
+
+-- Nudge frames anchored to the top of the screen down so the bar doesn't cover them
+local shifted = {} -- frame -> original y offset
+local function RoomFor(frame, on)
+    if not frame or not frame.GetPoint then return end
+    local p, rel, rp, x, y = frame:GetPoint(1)
+    if not p then return end
+    local room = BAR_H + ((db.xpBar and not AtMaxLevel()) and XP_H or 0)
+    if on then
+        if (rel == nil or rel == UIParent) and p:find("TOP") then
+            local base = shifted[frame]
+            if base == nil then base = y or 0; shifted[frame] = base end
+            if math.abs((y or 0) - (base - room)) > 0.5 then
+                frame:ClearAllPoints()
+                frame:SetPoint(p, UIParent, rp, x, base - room)
+            end
+        end
+    elseif shifted[frame] ~= nil then
+        frame:ClearAllPoints()
+        frame:SetPoint(p, rel or UIParent, rp, x, shifted[frame])
+        shifted[frame] = nil
+    end
+end
+
+-- The bar sits centred, so the minimap is clear; your buffs (top right) can run under it
+local function MakeRoom()
+    if InCombatLockdown() then return end
+    pcall(RoomFor, BuffFrame, db.bar and db.barPush)
+end
+
+local function SizeBar()
+    local frac = math.min(1, math.max(0.3, (db.barWidth or 66) / 100))
+    bar:SetWidth(math.floor(UIParent:GetWidth() * frac))
+end
+
+-- Showing/hiding the bar touches the secure Hearthstone button, so it waits for combat to end
+local barPending = false
+local function ApplyBar()
+    if not db then return end
+    if InCombatLockdown() then barPending = true return end
+    barPending = false
+    SizeBar()
+    if db.bar then bar:Show() else bar:Hide() end
+    if db.barHearth then fHearth:Show() else fHearth:Hide() end
+    MakeRoom()
+    RefreshBar()
+end
+
+if hooksecurefunc and UIParent_UpdateTopFramePositions then
+    hooksecurefunc("UIParent_UpdateTopFramePositions", function()
+        if db then shifted[BuffFrame] = nil; MakeRoom() end
+    end)
+end
+
+------------------------------------------------------------
+-- Minimap button: left-click todo list, right-click settings, drag to move
+------------------------------------------------------------
+local mmb = CreateFrame("Button", "TonyToolsMinimapButton", Minimap)
+mmb:SetSize(31, 31)
+mmb:SetFrameStrata("MEDIUM")
+mmb:SetFrameLevel(8)
+mmb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+mmb:RegisterForDrag("LeftButton")
+mmb:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+local mmbIcon = mmb:CreateTexture(nil, "BACKGROUND")
+mmbIcon:SetTexture("Interface\\Icons\\INV_Misc_Note_01")
+mmbIcon:SetSize(20, 20)
+mmbIcon:SetPoint("TOPLEFT", 7, -5)
+mmbIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+local mmbBorder = mmb:CreateTexture(nil, "OVERLAY")
+mmbBorder:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+mmbBorder:SetSize(53, 53)
+mmbBorder:SetPoint("TOPLEFT")
+
+local function PlaceMinimapButton()
+    local a = math.rad(db.minimapAngle or 200)
+    local r = (Minimap:GetWidth() / 2) + 10
+    mmb:ClearAllPoints()
+    mmb:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+end
+
+local function ApplyMinimap()
+    if db.minimap then mmb:Show(); PlaceMinimapButton() else mmb:Hide() end
+end
+
+mmb:SetScript("OnDragStart", function(self)
+    self:SetScript("OnUpdate", function()
+        local mx, my = Minimap:GetCenter()
+        local cx, cy = GetCursorPosition()
+        local scale = Minimap:GetEffectiveScale()
+        db.minimapAngle = math.deg(math.atan2(cy / scale - my, cx / scale - mx))
+        PlaceMinimapButton()
+    end)
+end)
+mmb:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+
+mmb:SetScript("OnClick", function(_, button)
+    if button == "RightButton" then TogglePanel() else ToggleTodo() end
+end)
+mmb:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine("|cffabd473TonyTools|r")
+    GameTooltip:AddLine(("Todo: %d item%s"):format(#db.todos, #db.todos == 1 and "" or "s"), 1, 1, 1)
+    GameTooltip:AddLine("Left-click: todo list", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("Right-click: settings", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("Drag: move button", 0.8, 0.8, 0.8)
+    GameTooltip:Show()
+end)
+mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+------------------------------------------------------------
+-- Settings window
+------------------------------------------------------------
+local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
+panel:SetSize(620, 500)
+panel:SetPoint("CENTER")
+panel:SetFrameStrata("DIALOG")
+panel:SetMovable(true)
+panel:EnableMouse(true)
+panel:SetClampedToScreen(true)
+panel:RegisterForDrag("LeftButton")
+panel:SetScript("OnDragStart", panel.StartMoving)
+panel:SetScript("OnDragStop", panel.StopMovingOrSizing)
+panel:Hide()
+tinsert(UISpecialFrames, "TonyToolsSettings") -- close with Escape
+
+local title = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+if panel.TitleBg then
+    title:SetPoint("CENTER", panel.TitleBg, "CENTER", 0, 0)
+else
+    title:SetPoint("TOP", panel, "TOP", 0, -5)
+end
+title:SetText("|cffabd473TonyTools|r")
+
+local checks = {}
+local y = -36
+local colX = 0 -- 0 for the left column, 310 for the right
+
+local function Header(text)
+    local h = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    h:SetPoint("TOPLEFT", 16 + colX, y)
+    h:SetText(text)
+    y = y - 22
+end
+
+local function Check(key, label, indent)
+    local cb = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    cb:SetSize(26, 26)
+    cb:SetPoint("TOPLEFT", 16 + colX + (indent or 0), y)
+    local t = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    t:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+    t:SetText(label)
+    cb:SetScript("OnClick", function(self)
+        db[key] = self:GetChecked() and true or false
+        Update(); UpdateProfs(); ApplyMinimap(); ApplyBar()
+    end)
+    checks[key] = cb
+    y = y - 28
+    return cb
+end
+
+Header("Hunter")
+Check("aspect", "Warn when no aspect is active")
+Check("aspectCombatOnly", "Only in combat", 24)
+Check("ammo", "Warn when ammo is low")
+
+-- ammo threshold box
+local thLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+thLabel:SetPoint("TOPLEFT", 46, y - 6)
+thLabel:SetText("Warn at or below")
+local thBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+thBox:SetSize(50, 20)
+thBox:SetPoint("LEFT", thLabel, "RIGHT", 10, 0)
+thBox:SetAutoFocus(false)
+thBox:SetNumeric(true)
+thBox:SetMaxLetters(4)
+local thSuffix = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+thSuffix:SetPoint("LEFT", thBox, "RIGHT", 6, 0)
+thSuffix:SetText("rounds")
+local function SaveThreshold(self)
+    local n = tonumber(self:GetText())
+    if n and n > 0 then db.ammoThreshold = math.floor(n) end
+    self:SetText(tostring(db.ammoThreshold))
+    self:ClearFocus()
+    Update()
+end
+thBox:SetScript("OnEnterPressed", SaveThreshold)
+thBox:SetScript("OnEditFocusLost", SaveThreshold)
+thBox:SetScript("OnEscapePressed", function(self)
+    self:SetText(tostring(db.ammoThreshold)); self:ClearFocus()
+end)
+y = y - 36
+Check("pet", "Warn when no pet is active")
+Check("aspectIcon", "Show current aspect icon (movable)")
+Check("cheetahFlash", "Flash red: Cheetah/Pack in combat", 24)
+y = y - 6
+
+Header("General")
+Check("sound", "Play sounds for warnings and training")
+Check("fishing", "Warn if fishing pole equipped in combat")
+Check("wellFed", "Warn when not Well Fed")
+Check("wellFedCombatOnly", "Only in combat", 24)
+Check("minimap", "Show minimap button (todo list)")
+
+-- right column
+colX, y = 310, -36
+Header("Data bar (top of screen)")
+Check("bar", "Show the data bar")
+Check("barGuild", "Guild members online", 24)
+Check("barBags", "Free bag slots", 24)
+Check("barQuests", "Quest count", 24)
+Check("profs", "Profession levels", 24)
+Check("profsOnlyTrain", "Only ones I can train", 48)
+Check("barDurability", "Durability", 24)
+Check("barTodo", "Todo count", 24)
+Check("barHearth", "Hearthstone cooldown", 24)
+Check("xpBar", "XP bar under it", 24)
+Check("barPush", "Move my buffs down to make room", 24)
+
+-- bar width box
+local bwLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+bwLabel:SetPoint("TOPLEFT", 16 + colX + 30, y - 6)
+bwLabel:SetText("Width")
+local bwBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+bwBox:SetSize(40, 20)
+bwBox:SetPoint("LEFT", bwLabel, "RIGHT", 10, 0)
+bwBox:SetAutoFocus(false)
+bwBox:SetNumeric(true)
+bwBox:SetMaxLetters(3)
+local bwSuffix = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+bwSuffix:SetPoint("LEFT", bwBox, "RIGHT", 6, 0)
+bwSuffix:SetText("% of screen")
+local function SaveBarWidth(self)
+    local n = tonumber(self:GetText())
+    if n then db.barWidth = math.min(100, math.max(30, math.floor(n))) end
+    self:SetText(tostring(db.barWidth))
+    self:ClearFocus()
+    ApplyBar()
+end
+bwBox:SetScript("OnEnterPressed", SaveBarWidth)
+bwBox:SetScript("OnEditFocusLost", SaveBarWidth)
+bwBox:SetScript("OnEscapePressed", function(self)
+    self:SetText(tostring(db.barWidth)); self:ClearFocus()
+end)
+y = y - 36
+
+local masqueNote = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+masqueNote:SetPoint("TOPLEFT", 16 + colX, y - 4)
+masqueNote:SetWidth(280)
+masqueNote:SetJustifyH("LEFT")
+masqueNote:SetText(Masque and "Icon skins: Masque > TonyTools (Data Bar, Aspect Icon)"
+    or "Install Masque to skin the bar and aspect icons")
+
+-- buttons
+local lockBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+lockBtn:SetSize(130, 24)
+lockBtn:SetPoint("BOTTOMLEFT", 16, 16)
+local resetBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+resetBtn:SetSize(130, 24)
+resetBtn:SetPoint("BOTTOMRIGHT", -16, 16)
+resetBtn:SetText("Reset to defaults")
+
+local function RefreshPanel()
+    for key, cb in pairs(checks) do cb:SetChecked(db[key]) end
+    -- grey out the combat-only option when the aspect warning is off
+    if db.aspect then checks.aspectCombatOnly:Enable() else checks.aspectCombatOnly:Disable() end
+    if db.aspectIcon then checks.cheetahFlash:Enable() else checks.cheetahFlash:Disable() end
+    if db.wellFed then checks.wellFedCombatOnly:Enable() else checks.wellFedCombatOnly:Disable() end
+    for _, k in ipairs({ "barGuild", "barBags", "barQuests", "profs", "barDurability", "barTodo",
+                         "barHearth", "xpBar", "barPush" }) do
+        if db.bar then checks[k]:Enable() else checks[k]:Disable() end
+    end
+    if db.profs and db.bar then checks.profsOnlyTrain:Enable() else checks.profsOnlyTrain:Disable() end
+    thBox:SetText(tostring(db.ammoThreshold))
+    bwBox:SetText(tostring(db.barWidth))
+    lockBtn:SetText(db.locked and "Move displays" or "Lock displays")
+end
+
+for key, cb in pairs(checks) do
+    cb:HookScript("OnClick", RefreshPanel)
+end
+
+lockBtn:SetScript("OnClick", function()
+    db.locked = not db.locked
+    ApplyLock(); RefreshPanel(); Update(); UpdateProfs()
+end)
+
+resetBtn:SetScript("OnClick", function()
+    local keepTodos = db.todos -- never lose the todo list on a settings reset
+    wipe(db)
+    for k, v in pairs(defaults) do db[k] = v end
+    db.todos = keepTodos or {}
+    RestorePosition(); RestoreTodoPosition(); ApplyLock(); ApplyMinimap()
+    RefreshPanel(); Update(); UpdateProfs(); ApplyBar()
+    Print("settings reset")
+end)
+
+panel:SetScript("OnShow", RefreshPanel)
+
+TogglePanel = function()
+    if panel:IsShown() then panel:Hide() else panel:Show() end
+end
+
+------------------------------------------------------------
+-- Events
+------------------------------------------------------------
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_LOGIN")
+events:SetScript("OnEvent", function(self, event, arg1, ...)
+    if event == "SKILL_LINES_CHANGED" or event == "CHAT_MSG_SKILL"
+        or event == "UPDATE_INVENTORY_DURABILITY" then
+        UpdateProfs()
+        return
+    elseif event == "PLAYER_LEVEL_UP" then
+        UpdateProfs(arg1)
+        Update()
+        if AtMaxLevel() then MakeRoom() end
+        return
+    elseif event == "GUILD_ROSTER_UPDATE" or event == "PLAYER_GUILD_UPDATE"
+        or event == "BAG_UPDATE_DELAYED" then
+        RefreshBar()
+        return
+    elseif event == "BAG_UPDATE_COOLDOWN" then
+        UpdateHearth()
+        return
+    elseif event == "PLAYER_XP_UPDATE" or event == "UPDATE_EXHAUSTION" or event == "PLAYER_UPDATE_RESTING" then
+        UpdateXP()
+        return
+    elseif event == "QUEST_LOG_UPDATE" or event == "QUEST_TURNED_IN" or event == "QUEST_ACCEPTED" then
+        -- the quest log fires this a lot; scan at most twice a second
+        if not self.questQueued then
+            self.questQueued = true
+            C_Timer.After(0.5, function()
+                self.questQueued = false
+                pcall(ScanQuests)
+                RefreshBar()
+            end)
+        end
+        return
+    elseif event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
+        ApplyBar()
+        return
+    end
+    if event == "PLAYER_REGEN_ENABLED" and barPending then ApplyBar() end
+    if event == "PLAYER_LOGIN" then
+        TonyToolsDB = TonyToolsDB or {}
+        db = TonyToolsDB
+        for k, v in pairs(defaults) do
+            if db[k] == nil then db[k] = v end
+        end
+        db.profError = nil
+        db.todos = db.todos or {}
+        RestorePosition()
+        RestoreTodoPosition()
+        ApplyMinimap()
+        -- todo list stays closed on login/reload; open it from the minimap button or /tony
+        ApplyLock()
+        BuildAspectNames()
+        warn:Hide()
+
+        -- professions: every class
+        self:RegisterEvent("SKILL_LINES_CHANGED")
+        self:RegisterEvent("CHAT_MSG_SKILL")
+        self:RegisterEvent("PLAYER_LEVEL_UP")
+        self:RegisterEvent("UPDATE_INVENTORY_DURABILITY")
+        UpdateProfs()
+        -- skill data is often not ready at login; refresh shortly after and then every few seconds
+        C_Timer.After(3, function() UpdateProfs(); pcall(DumpProfDebug) end)
+        C_Timer.NewTicker(5, function() UpdateProfs() end)
+
+        -- fishing pole warning: every class
+        self:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
+        self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+        self:RegisterEvent("PLAYER_REGEN_DISABLED")
+        self:RegisterEvent("PLAYER_REGEN_ENABLED")
+        -- Well Fed warning: every class
+        self:RegisterUnitEvent("UNIT_AURA", "player")
+        self:RegisterEvent("PLAYER_ENTERING_WORLD")
+
+        if playerClass == "HUNTER" then
+            self:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+            self:RegisterEvent("BAG_UPDATE")
+            self:RegisterEvent("PLAYER_ENTERING_WORLD")
+            self:RegisterEvent("SPELLS_CHANGED")
+            self:RegisterUnitEvent("UNIT_PET", "player")
+            self:RegisterUnitEvent("UNIT_HEALTH", "pet")
+            C_Timer.NewTicker(1, Update) -- catches mount/taxi changes
+        end
+        -- data bar: every class
+        for _, e in ipairs({ "GUILD_ROSTER_UPDATE", "PLAYER_GUILD_UPDATE", "BAG_UPDATE_COOLDOWN",
+                             "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION", "PLAYER_UPDATE_RESTING",
+                             "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "QUEST_ACCEPTED",
+                             "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "BAG_UPDATE_DELAYED" }) do
+            pcall(self.RegisterEvent, self, e) -- skip any this client doesn't have
+        end
+        pcall(ScanQuests)
+        ApplyBar()
+        RequestRoster(true)
+        C_Timer.After(5, function() RequestRoster(true); pcall(ScanQuests); ApplyBar() end)
+        C_Timer.NewTicker(60, function() RequestRoster(true) end)
+        C_Timer.NewTicker(1, UpdateHearth)
+        Print("loaded. Type |cffffff00/tony|r for settings.")
+    elseif event == "SPELLS_CHANGED" then
+        BuildAspectNames()
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        local spellId = select(2, ...) -- args: unit, castGUID, spellID
+        local name = spellId and SpellName(spellId)
+        if name and aspectNames[name] then
+            lastCast = { name = name, icon = SpellIcon(spellId), t = GetTime() }
+            AspectLog("cast " .. name .. " (" .. tostring(spellId) .. ")")
+        end
+    end
+    Update()
+end)
+
+------------------------------------------------------------
+-- Slash commands: /tony opens settings; /tony <cmd> still works
+------------------------------------------------------------
+SLASH_TONYTOOLS1 = "/tony"
+SLASH_TONYTOOLS2 = "/tt"
+SLASH_TONYTOOLS3 = "/vicky"
+SlashCmdList.TONYTOOLS = function(input)
+    local cmd, arg = (input or ""):lower():match("^(%S*)%s*(.-)$")
+    local rawArg = (input or ""):match("^%S*%s*(.-)$") or "" -- keeps capitals for todo text
+    if cmd == "" then
+        TogglePanel()
+        return
+    elseif cmd == "aspect" then
+        db.aspect = not db.aspect
+    elseif cmd == "combat" then
+        db.aspectCombatOnly = not db.aspectCombatOnly
+    elseif cmd == "ammo" then
+        local n = tonumber(arg)
+        if n then db.ammoThreshold = math.max(1, math.floor(n)) else db.ammo = not db.ammo end
+    elseif cmd == "pet" then
+        db.pet = not db.pet
+    elseif cmd == "buffs" then
+        Print(("combat=%s flashing=%s cheetah=%s pack=%s"):format(tostring(UnitAffectingCombat("player")),
+            tostring(flashing), tostring(cheetahName), tostring(packName)))
+        for i = 1, 40 do
+            local name, _, spellId = BuffInfo("player", i)
+            if not name then break end
+            print(("  %d: %s (id %s)%s"):format(i, name, tostring(spellId), aspectNames[name] and " [aspect]" or ""))
+        end
+        return
+    elseif cmd == "cheetah" then
+        db.cheetahFlash = not db.cheetahFlash
+        Print("cheetah/pack combat flash " .. (db.cheetahFlash and "on" or "off"))
+    elseif cmd == "aspecticon" then
+        local n = tonumber(arg)
+        if n then
+            db.aspectIconSize = math.min(128, math.max(16, math.floor(n)))
+            Print("aspect icon size " .. db.aspectIconSize)
+        else
+            db.aspectIcon = not db.aspectIcon
+            Print("aspect icon " .. (db.aspectIcon and "on" or "off"))
+        end
+    elseif cmd == "bar" then
+        local n = tonumber(arg)
+        if n then
+            db.barWidth = math.min(100, math.max(30, math.floor(n)))
+            Print("data bar width " .. db.barWidth .. "% of the screen")
+        else
+            db.bar = not db.bar
+            Print("data bar " .. (db.bar and "on" or "off"))
+        end
+        ApplyBar()
+    elseif cmd == "xp" then
+        db.xpBar = not db.xpBar
+        ApplyBar()
+        Print("XP bar " .. (db.xpBar and "on" or "off"))
+    elseif cmd == "fed" then
+        db.wellFed = not db.wellFed
+        Print("Well Fed warning " .. (db.wellFed and "on" or "off"))
+    elseif cmd == "fishing" then
+        db.fishing = not db.fishing
+        Print("fishing pole warning " .. (db.fishing and "on" or "off"))
+    elseif cmd == "sound" then
+        db.sound = not db.sound
+    elseif cmd == "profs" then
+        db.profs = not db.profs
+    elseif cmd == "debug" then
+        pcall(DumpProfDebug)
+        if db.profError then Print("last error: " .. db.profError) end
+        local list = GetProfessions_TT()
+        Print(("profs setting: %s | found: %d via %s"):format(tostring(db.profs), #list, profSource))
+        Print(("APIs: GetSkillLineInfo=%s GetProfessions=%s | skill lines=%s"):format(
+            tostring(GetSkillLineInfo ~= nil), tostring(GetProfessions ~= nil),
+            tostring(GetNumSkillLines and GetNumSkillLines() or "n/a")))
+        for _, p in ipairs(list) do print(("  %s %d/%d"):format(p.name, p.rank, p.max)) end
+        Print(("data bar shown: %s, width %d, Masque: %s"):format(tostring(bar:IsShown()),
+            math.floor(bar:GetWidth() + 0.5), Masque and "yes" or "no"))
+        UpdateProfs()
+        return
+    elseif cmd == "todo" then
+        if arg ~= "" then
+            AddTodo(rawArg); Print("added to todo: " .. rawArg)
+        else
+            ToggleTodo()
+        end
+        return
+    elseif cmd == "minimap" then
+        db.minimap = not db.minimap
+        ApplyMinimap()
+        Print("minimap button " .. (db.minimap and "on" or "off"))
+    elseif cmd == "resetpos" then
+        db.point, db.profPoint, db.todoPoint, db.aspectPoint = nil, nil, nil, nil
+        db.minimapAngle = defaults.minimapAngle
+        RestorePosition(); RestoreTodoPosition(); ApplyMinimap()
+    elseif cmd == "unlock" then
+        db.locked = false; ApplyLock()
+    elseif cmd == "lock" then
+        db.locked = true; ApplyLock()
+    else
+        Print("/tony opens settings. Also: aspect | combat | ammo [number] | pet | fed | bar [width%] | xp | aspecticon [size] | cheetah | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+        return
+    end
+    if panel:IsShown() then RefreshPanel() end
+    Update(); UpdateProfs()
+end
