@@ -23,7 +23,6 @@ local defaults = {
     profs            = true,   -- show professions on the data bar
     profsOnlyTrain   = false,  -- only list professions that can be trained
     bar              = true,   -- data bar along the top of the screen
-    barWidth         = 66,     -- data bar width, % of the screen
     barGuild         = true,
     barBags          = true,
     barQuests        = true,
@@ -136,7 +135,7 @@ end
 
 local bar = CreateFrame("Frame", "TonyToolsDataBar", UIParent)
 bar:SetPoint("TOP", UIParent, "TOP", 0, 0)
-bar:SetSize(800, BAR_H) -- width set from db.barWidth (share of the screen) in ApplyBar
+bar:SetSize(200, BAR_H) -- width grows with the fields (RefreshBar)
 bar:SetFrameStrata("MEDIUM")
 bar:Hide()
 
@@ -170,7 +169,9 @@ local fields = {}
 
 -- A field: clickable area with a Masque-skinned icon and a line of text
 local function NewField(key, icon, secure)
-    local f = CreateFrame("Button", "TonyToolsBar_" .. key, bar, secure and "SecureActionButtonTemplate" or nil)
+    -- the secure Hearthstone button sits on UIParent so the bar itself stays free to resize in combat
+    local f = CreateFrame("Button", "TonyToolsBar_" .. key, secure and UIParent or bar,
+        secure and "SecureActionButtonTemplate" or nil)
     f:SetHeight(BAR_H - 1)
     if secure then
         f:RegisterForClicks("AnyUp", "AnyDown") -- newer clients fire secure clicks on key-down
@@ -1253,11 +1254,12 @@ fHearth.ib.cd = CreateFrame("Cooldown", nil, fHearth.ib, "CooldownFrameTemplate"
 fHearth.ib.cd:SetAllPoints()
 if fHearth.ib.cd.SetHideCountdownNumbers then fHearth.ib.cd:SetHideCountdownNumbers(true) end
 SkinIcon(fHearth.ib, barMasque)
-fHearth:SetWidth(96)
-fHearth:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
-fHearth.div:ClearAllPoints()
-fHearth.div:SetPoint("TOPLEFT", fHearth, "TOPLEFT", 0, -5)
-fHearth.div:SetPoint("BOTTOMLEFT", fHearth, "BOTTOMLEFT", 0, 5)
+local HEARTH_W = 8 + 16 + 6 + 34 + 10 -- room for "59:59" or "Ready"
+fHearth:SetWidth(HEARTH_W)
+fHearth:SetFrameStrata("MEDIUM")
+fHearth:SetFrameLevel((bar:GetFrameLevel() or 1) + 5)
+fHearth.div:Hide() -- the field before it draws the divider
+fHearth:Hide()
 fHearth.tip = function(self, tt)
     if tt.SetItemByID then tt:SetItemByID(HEARTH) else tt:AddLine("Hearthstone", 1, 1, 1) end
     if GetBindLocation then tt:AddDoubleLine("Bound to", GetBindLocation() or "?", 0.67, 0.83, 0.45, 1, 1, 1) end
@@ -1347,21 +1349,22 @@ xp:SetScript("OnLeave", function() GameTooltip:Hide() end)
 ------------------------------------------------------------
 -- Layout, visibility and making room at the top of the screen
 ------------------------------------------------------------
+-- Fields are laid out left to right, Hearthstone last, and the bar is sized to fit
+-- and centred. The Hearthstone is secure, so the layout only moves out of combat;
+-- in combat the text keeps updating and the layout catches up afterwards.
+local laidOut = false
 RefreshBar = function()
     if not db or not db.bar then return end
-    local x = 0
-    local function Place(f, on)
-        if not on then f:Hide() return end
+    local order = {}
+    local function Add(f, on)
+        if not on then f.want = false return end
+        f.want = true
         f.text:SetText(f.update(f))
-        f:SetWidth(8 + 16 + 6 + math.ceil(f.text:GetStringWidth()) + 10)
-        f:ClearAllPoints()
-        f:SetPoint("LEFT", bar, "LEFT", x, 0)
-        x = x + f:GetWidth()
-        f:Show()
+        order[#order + 1] = f
     end
-    Place(fGuild, db.barGuild)
-    Place(fBags, db.barBags)
-    Place(fQuests, db.barQuests)
+    Add(fGuild, db.barGuild)
+    Add(fBags, db.barBags)
+    Add(fQuests, db.barQuests)
     local shown = 0
     if db.profs then
         for _, p in ipairs(profList) do
@@ -1370,15 +1373,47 @@ RefreshBar = function()
                 local f = ProfField(shown)
                 f.prof = p
                 f.ib.icon:SetTexture(PROF_ICONS[p.name] or QUESTION)
-                Place(f, true)
+                Add(f, true)
             end
         end
     end
-    for i = shown + 1, #profFields do profFields[i]:Hide() end
-    Place(fDur, db.barDurability and GetDurability() ~= nil)
-    Place(fTodo, db.barTodo)
+    for i = shown + 1, #profFields do profFields[i].want = false end
+    Add(fDur, db.barDurability and GetDurability() ~= nil)
+    Add(fTodo, db.barTodo)
     UpdateHearth()
     UpdateXP()
+
+    if InCombatLockdown() and laidOut then return end -- re-laid out when combat ends
+
+    local all = { fGuild, fBags, fQuests, fDur, fTodo }
+    for _, f in ipairs(profFields) do all[#all + 1] = f end
+    for _, f in ipairs(all) do if not f.want then f:Hide() end end
+
+    local hearth = db.barHearth
+    local total = 0
+    for i, f in ipairs(order) do
+        local w = 8 + 16 + 6 + math.ceil(f.text:GetStringWidth()) + 12
+        f:SetWidth(w)
+        total = total + w
+        if i == #order and not hearth then f.div:Hide() else f.div:Show() end
+    end
+    if hearth then total = total + HEARTH_W end
+    total = math.max(total, 40)
+    bar:SetWidth(total)
+
+    local x = 0
+    for _, f in ipairs(order) do
+        f:ClearAllPoints()
+        f:SetPoint("LEFT", bar, "LEFT", x, 0)
+        f:Show()
+        x = x + f:GetWidth()
+    end
+    if not InCombatLockdown() then
+        fHearth:ClearAllPoints()
+        fHearth:SetPoint("LEFT", UIParent, "TOP", -total / 2 + x, -BAR_H / 2)
+        if hearth then fHearth:Show() else fHearth:Hide() end
+        laidOut = true
+    end
 end
 
 -- Nudge frames anchored to the top of the screen down so the bar doesn't cover them
@@ -1410,10 +1445,6 @@ local function MakeRoom()
     pcall(RoomFor, BuffFrame, db.bar and db.barPush)
 end
 
-local function SizeBar()
-    local frac = math.min(1, math.max(0.3, (db.barWidth or 66) / 100))
-    bar:SetWidth(math.floor(UIParent:GetWidth() * frac))
-end
 
 -- Showing/hiding the bar touches the secure Hearthstone button, so it waits for combat to end
 local barPending = false
@@ -1421,9 +1452,7 @@ local function ApplyBar()
     if not db then return end
     if InCombatLockdown() then barPending = true return end
     barPending = false
-    SizeBar()
-    if db.bar then bar:Show() else bar:Hide() end
-    if db.barHearth then fHearth:Show() else fHearth:Hide() end
+    if db.bar then bar:Show() else bar:Hide(); fHearth:Hide() end
     MakeRoom()
     RefreshBar()
 end
@@ -1601,33 +1630,6 @@ Check("barHearth", "Hearthstone cooldown", 24)
 Check("xpBar", "XP bar under it", 24)
 Check("barPush", "Move my buffs down to make room", 24)
 
--- bar width box
-local bwLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-bwLabel:SetPoint("TOPLEFT", 16 + colX + 30, y - 6)
-bwLabel:SetText("Width")
-local bwBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
-bwBox:SetSize(40, 20)
-bwBox:SetPoint("LEFT", bwLabel, "RIGHT", 10, 0)
-bwBox:SetAutoFocus(false)
-bwBox:SetNumeric(true)
-bwBox:SetMaxLetters(3)
-local bwSuffix = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-bwSuffix:SetPoint("LEFT", bwBox, "RIGHT", 6, 0)
-bwSuffix:SetText("% of screen")
-local function SaveBarWidth(self)
-    local n = tonumber(self:GetText())
-    if n then db.barWidth = math.min(100, math.max(30, math.floor(n))) end
-    self:SetText(tostring(db.barWidth))
-    self:ClearFocus()
-    ApplyBar()
-end
-bwBox:SetScript("OnEnterPressed", SaveBarWidth)
-bwBox:SetScript("OnEditFocusLost", SaveBarWidth)
-bwBox:SetScript("OnEscapePressed", function(self)
-    self:SetText(tostring(db.barWidth)); self:ClearFocus()
-end)
-y = y - 36
-
 local masqueNote = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 masqueNote:SetPoint("TOPLEFT", 16 + colX, y - 4)
 masqueNote:SetWidth(280)
@@ -1656,7 +1658,6 @@ local function RefreshPanel()
     end
     if db.profs and db.bar then checks.profsOnlyTrain:Enable() else checks.profsOnlyTrain:Disable() end
     thBox:SetText(tostring(db.ammoThreshold))
-    bwBox:SetText(tostring(db.barWidth))
     lockBtn:SetText(db.locked and "Move displays" or "Lock displays")
 end
 
@@ -1725,7 +1726,9 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         ApplyBar()
         return
     end
-    if event == "PLAYER_REGEN_ENABLED" and barPending then ApplyBar() end
+    if event == "PLAYER_REGEN_ENABLED" then
+        if barPending then ApplyBar() else RefreshBar() end -- catch up on layout changes from combat
+    end
     if event == "PLAYER_LOGIN" then
         TonyToolsDB = TonyToolsDB or {}
         db = TonyToolsDB
@@ -1840,14 +1843,8 @@ SlashCmdList.TONYTOOLS = function(input)
             Print("aspect icon " .. (db.aspectIcon and "on" or "off"))
         end
     elseif cmd == "bar" then
-        local n = tonumber(arg)
-        if n then
-            db.barWidth = math.min(100, math.max(30, math.floor(n)))
-            Print("data bar width " .. db.barWidth .. "% of the screen")
-        else
-            db.bar = not db.bar
-            Print("data bar " .. (db.bar and "on" or "off"))
-        end
+        db.bar = not db.bar
+        Print("data bar " .. (db.bar and "on" or "off"))
         ApplyBar()
     elseif cmd == "xp" then
         db.xpBar = not db.xpBar
@@ -1872,7 +1869,7 @@ SlashCmdList.TONYTOOLS = function(input)
             tostring(GetSkillLineInfo ~= nil), tostring(GetProfessions ~= nil),
             tostring(GetNumSkillLines and GetNumSkillLines() or "n/a")))
         for _, p in ipairs(list) do print(("  %s %d/%d"):format(p.name, p.rank, p.max)) end
-        Print(("data bar shown: %s, width %d, Masque: %s"):format(tostring(bar:IsShown()),
+        Print(("data bar shown: %s, width %d (auto), Masque: %s"):format(tostring(bar:IsShown()),
             math.floor(bar:GetWidth() + 0.5), Masque and "yes" or "no"))
         UpdateProfs()
         return
@@ -1896,7 +1893,7 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "lock" then
         db.locked = true; ApplyLock()
     else
-        Print("/tony opens settings. Also: aspect | combat | ammo [number] | pet | fed | bar [width%] | xp | aspecticon [size] | cheetah | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+        Print("/tony opens settings. Also: aspect | combat | ammo [number] | pet | fed | bar | xp | aspecticon [size] | cheetah | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end

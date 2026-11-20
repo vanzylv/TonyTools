@@ -17,7 +17,7 @@ Type `/tony` in game for settings.
 - **Hunter warnings:** no aspect, low ammo, no pet or dead pet.
 - **Any class:** fishing pole equipped in combat, not Well Fed.
 - **Aspect icon:** movable and lockable. Flashes red in combat with Aspect of the Cheetah or Pack.
-- **Data bar:** across the top of the screen (width adjustable).
+- **Data bar:** centred at the top of the screen; it sizes itself to fit its fields.
   - **Guild:** members online. Click opens the guild window.
   - **Bags:** free bag slots. Click opens bags.
   - **Quests:** quest count out of the cap, plus how many are complete.
@@ -34,7 +34,7 @@ Type `/tony` in game for settings.
 
 ```
 /tony                 open settings
-/tony bar [width%]    toggle the data bar, or set its width
+/tony bar             toggle the data bar
 /tony xp              toggle the XP bar
 /tony todo [text]     open the todo list, or add an item
 /tony fed             toggle the Well Fed warning
