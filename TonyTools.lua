@@ -139,24 +139,46 @@ bar:SetSize(200, BAR_H) -- width grows with the fields (RefreshBar)
 bar:SetFrameStrata("MEDIUM")
 bar:Hide()
 
+-- Shape: a tab hanging from the top of the screen whose ends slope in at 45 degrees.
+-- The middle is one gradient texture; each sloped end is BAR_H one-pixel slices that get
+-- shorter towards the edge, with a green pixel at the foot of each so the underline runs
+-- up the slope. The XP strip below continues the same slope.
+local BG_TOP    = { 0.12, 0.12, 0.14, 0.92 }
+local BG_BOTTOM = { 0.03, 0.03, 0.04, 0.92 }
+local ACCENT    = { 0.67, 0.83, 0.45, 0.6 }
+local PAD = BAR_H -- horizontal space taken by each sloped end
+
 local barBg = bar:CreateTexture(nil, "BACKGROUND")
-barBg:SetAllPoints()
-Gradient(barBg, 0.03, 0.03, 0.04, 0.92, 0.12, 0.12, 0.14, 0.92)
+barBg:SetPoint("TOPLEFT", PAD, 0)
+barBg:SetPoint("BOTTOMRIGHT", -PAD, 0)
+Gradient(barBg, BG_BOTTOM[1], BG_BOTTOM[2], BG_BOTTOM[3], BG_BOTTOM[4], BG_TOP[1], BG_TOP[2], BG_TOP[3], BG_TOP[4])
+
+local function Lerp(a, b, t) return a + (b - a) * t end
+for i = 0, PAD - 1 do
+    local h = i + 1 -- slice height: 1 at the very edge, BAR_H next to the middle
+    local t = h / BAR_H
+    for _, side in ipairs({ "LEFT", "RIGHT" }) do
+        local x = side == "LEFT" and i or -i
+        local slice = bar:CreateTexture(nil, "BACKGROUND")
+        slice:SetSize(1, h)
+        slice:SetPoint("TOP" .. side, bar, "TOP" .. side, x, 0)
+        -- same gradient as the middle, cut off at this slice's depth
+        Gradient(slice, Lerp(BG_TOP[1], BG_BOTTOM[1], t), Lerp(BG_TOP[2], BG_BOTTOM[2], t),
+            Lerp(BG_TOP[3], BG_BOTTOM[3], t), BG_TOP[4], BG_TOP[1], BG_TOP[2], BG_TOP[3], BG_TOP[4])
+        local edge = bar:CreateTexture(nil, "BORDER")
+        edge:SetSize(1, 1)
+        edge:SetPoint("TOP" .. side, bar, "TOP" .. side, x, -(h - 1))
+        edge:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
+    end
+end
 
 local barTopShine = bar:CreateTexture(nil, "BORDER")
 barTopShine:SetPoint("TOPLEFT"); barTopShine:SetPoint("TOPRIGHT"); barTopShine:SetHeight(1)
 barTopShine:SetColorTexture(1, 1, 1, 0.06)
 
 local barLine = bar:CreateTexture(nil, "BORDER")
-barLine:SetPoint("BOTTOMLEFT"); barLine:SetPoint("BOTTOMRIGHT"); barLine:SetHeight(1)
-barLine:SetColorTexture(0.67, 0.83, 0.45, 0.5)
-
--- thin side edges so the floating bar has clean ends
-for _, side in ipairs({ "LEFT", "RIGHT" }) do
-    local e = bar:CreateTexture(nil, "BORDER")
-    e:SetPoint("TOP" .. side); e:SetPoint("BOTTOM" .. side); e:SetWidth(1)
-    e:SetColorTexture(1, 1, 1, 0.08)
-end
+barLine:SetPoint("BOTTOMLEFT", PAD, 0); barLine:SetPoint("BOTTOMRIGHT", -PAD, 0); barLine:SetHeight(1)
+barLine:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
 
 -- right-click empty space on the bar for settings (TogglePanel is set up later)
 bar:EnableMouse(true)
@@ -225,14 +247,24 @@ end
 
 -- XP bar: current XP, rested (behind) and completed-quest XP (on top), 20 bubble ticks
 local xp = CreateFrame("Frame", "TonyToolsXPBar", bar)
-xp:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, 0)
-xp:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, 0)
+xp:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", PAD, 0)
+xp:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", -PAD, 0)
 xp:SetHeight(XP_H)
 xp:EnableMouse(true)
 
+local XP_BG = { 0.02, 0.02, 0.03, 0.85 }
 local xpBg = xp:CreateTexture(nil, "BACKGROUND")
-xpBg:SetAllPoints()
-xpBg:SetColorTexture(0.02, 0.02, 0.03, 0.85)
+xpBg:SetPoint("TOPLEFT", XP_H, 0)
+xpBg:SetPoint("BOTTOMRIGHT", -XP_H, 0)
+xpBg:SetColorTexture(XP_BG[1], XP_BG[2], XP_BG[3], XP_BG[4])
+for i = 0, XP_H - 1 do
+    for _, side in ipairs({ "LEFT", "RIGHT" }) do
+        local slice = xp:CreateTexture(nil, "BACKGROUND")
+        slice:SetSize(1, i + 1)
+        slice:SetPoint("TOP" .. side, xp, "TOP" .. side, side == "LEFT" and i or -i, 0)
+        slice:SetColorTexture(XP_BG[1], XP_BG[2], XP_BG[3], XP_BG[4])
+    end
+end
 
 local function XPLayer(sub, r, g, b, a)
     local t = xp:CreateTexture(nil, "ARTWORK", nil, sub)
@@ -257,7 +289,7 @@ for i = 1, 19 do
 end
 
 local xpEdge = xp:CreateTexture(nil, "OVERLAY")
-xpEdge:SetPoint("BOTTOMLEFT"); xpEdge:SetPoint("BOTTOMRIGHT"); xpEdge:SetHeight(1)
+xpEdge:SetPoint("BOTTOMLEFT", XP_H, 0); xpEdge:SetPoint("BOTTOMRIGHT", -XP_H, 0); xpEdge:SetHeight(1)
 xpEdge:SetColorTexture(0, 0, 0, 0.8)
 
 ------------------------------------------------------------
@@ -1002,36 +1034,79 @@ local function QuestMax()
 end
 
 local questCache = { count = 0, done = 0, xp = 0, t = -100 }
-local function ScanQuests()
-    local count, done, total = 0, 0, 0
-    local doneNames = {}
-    if not GetNumQuestLogEntries or not GetQuestLogTitle then return questCache end
-    local entries, numQuests = GetNumQuestLogEntries()
-    local selected = GetQuestLogSelection and GetQuestLogSelection()
-    for i = 1, entries or 0 do
-        local title, _, _, isHeader, _, isComplete, _, questID = GetQuestLogTitle(i)
-        if title and not isHeader then
-            count = count + 1
-            if isComplete == 1 or isComplete == true then
-                done = done + 1
-                local reward = 0
-                if GetQuestLogRewardXP then
-                    local ok, v = pcall(GetQuestLogRewardXP, questID)
-                    if ok and type(v) == "number" and v > 0 then
-                        reward = v
-                    elseif SelectQuestLogEntry then
-                        SelectQuestLogEntry(i)
-                        local ok2, v2 = pcall(GetQuestLogRewardXP)
-                        if ok2 and type(v2) == "number" then reward = v2 end
-                    end
+-- Quest XP reward for a log entry (questID first, then by selecting the entry)
+local function RewardXP(i, questID)
+    if not GetQuestLogRewardXP then return 0 end
+    if questID then
+        local ok, v = pcall(GetQuestLogRewardXP, questID)
+        if ok and type(v) == "number" and v > 0 then return v end
+    end
+    if SelectQuestLogEntry then
+        pcall(SelectQuestLogEntry, i)
+        local ok, v = pcall(GetQuestLogRewardXP)
+        if ok and type(v) == "number" then return v end
+    end
+    return 0
+end
+
+-- Reads the quest log with whichever API this client has.
+-- Returns a list of { title, questID, complete, index }, the quest count the API reports, and the API used.
+local function ReadQuestLog()
+    local list, reported, api = {}, nil, "none"
+    if C_QuestLog and C_QuestLog.GetInfo and C_QuestLog.GetNumQuestLogEntries then
+        api = "C_QuestLog"
+        local entries, numQuests = C_QuestLog.GetNumQuestLogEntries()
+        reported = numQuests
+        for i = 1, entries or 0 do
+            local info = C_QuestLog.GetInfo(i)
+            if info and not info.isHeader and not info.isHidden and info.title then
+                local complete = info.isComplete
+                if complete == nil and info.questID and C_QuestLog.IsComplete then
+                    complete = C_QuestLog.IsComplete(info.questID)
                 end
-                total = total + reward
-                doneNames[#doneNames + 1] = { title = title, xp = reward }
+                list[#list + 1] = { title = info.title, questID = info.questID,
+                    complete = complete == true or complete == 1, index = i }
             end
         end
     end
-    if selected and SelectQuestLogEntry then SelectQuestLogEntry(selected) end
-    questCache = { count = numQuests or count, done = done, xp = total, list = doneNames, t = GetTime() }
+    if #list == 0 and GetNumQuestLogEntries and GetQuestLogTitle then
+        api = "GetQuestLogTitle"
+        local entries, numQuests = GetNumQuestLogEntries()
+        reported = numQuests or reported
+        for i = 1, entries or 0 do
+            local title, _, _, isHeader, _, isComplete, _, questID = GetQuestLogTitle(i)
+            if title and not isHeader then
+                list[#list + 1] = { title = title, questID = questID,
+                    complete = isComplete == 1 or isComplete == true, index = i }
+            end
+        end
+    end
+    return list, reported, api
+end
+
+local questDebug = {}
+local function ScanQuests()
+    local selected = GetQuestLogSelection and GetQuestLogSelection()
+    local ok, list, reported, api = pcall(ReadQuestLog)
+    if not ok then
+        questDebug.error = tostring(list)
+        if db then db.questError = questDebug.error end
+        return questCache
+    end
+    local done, total, doneNames = 0, 0, {}
+    for _, q in ipairs(list) do
+        if q.complete then
+            done = done + 1
+            local reward = RewardXP(q.index, q.questID)
+            total = total + reward
+            doneNames[#doneNames + 1] = { title = q.title, xp = reward }
+        end
+    end
+    if selected and selected > 0 and SelectQuestLogEntry then pcall(SelectQuestLogEntry, selected) end
+    -- the API count includes quests under collapsed headers; the list only has the visible ones
+    local count = math.max(reported or 0, #list)
+    questDebug = { api = api, reported = reported, listed = #list, count = count, done = done }
+    questCache = { count = count, done = done, xp = total, list = doneNames, t = GetTime() }
     return questCache
 end
 
@@ -1302,14 +1377,15 @@ local function UpdateXP()
     if not max or max == 0 then return end
     local rested = GetXPExhaustion and GetXPExhaustion() or 0
     local quest = questCache.xp or 0
-    local w = xp:GetWidth()
+    local w = xp:GetWidth() - 2 * XP_H -- straight middle part of the strip
+    if w <= 0 then return end
     local function Set(tex, from, to)
         from, to = math.min(from, max), math.min(to, max)
         local px = (to - from) / max * w
         if px < 1 then tex:Hide() return end
         tex:ClearAllPoints()
-        tex:SetPoint("TOPLEFT", xp, "TOPLEFT", from / max * w, 0)
-        tex:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", from / max * w, 0)
+        tex:SetPoint("TOPLEFT", xp, "TOPLEFT", XP_H + from / max * w, 0)
+        tex:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", XP_H + from / max * w, 0)
         tex:SetWidth(px)
         tex:Show()
     end
@@ -1318,8 +1394,8 @@ local function UpdateXP()
     Set(xpQuest, cur, cur + quest)
     for i, t in ipairs(xpTicks) do
         t:ClearAllPoints()
-        t:SetPoint("TOPLEFT", xp, "TOPLEFT", w * i / 20, 0)
-        t:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", w * i / 20, 0)
+        t:SetPoint("TOPLEFT", xp, "TOPLEFT", XP_H + w * i / 20, 0)
+        t:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", XP_H + w * i / 20, 0)
     end
 end
 
@@ -1398,10 +1474,10 @@ RefreshBar = function()
         if i == #order and not hearth then f.div:Hide() else f.div:Show() end
     end
     if hearth then total = total + HEARTH_W end
-    total = math.max(total, 40)
+    total = math.max(total, 40) + 2 * PAD -- room for the sloped ends
     bar:SetWidth(total)
 
-    local x = 0
+    local x = PAD
     for _, f in ipairs(order) do
         f:ClearAllPoints()
         f:SetPoint("LEFT", bar, "LEFT", x, 0)
@@ -1753,7 +1829,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         UpdateProfs()
         -- skill data is often not ready at login; refresh shortly after and then every few seconds
         C_Timer.After(3, function() UpdateProfs(); pcall(DumpProfDebug) end)
-        C_Timer.NewTicker(5, function() UpdateProfs() end)
+        C_Timer.NewTicker(5, function() pcall(ScanQuests); UpdateProfs() end)
 
         -- fishing pole warning: every class
         self:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
@@ -1842,6 +1918,17 @@ SlashCmdList.TONYTOOLS = function(input)
             db.aspectIcon = not db.aspectIcon
             Print("aspect icon " .. (db.aspectIcon and "on" or "off"))
         end
+    elseif cmd == "quests" then
+        ScanQuests()
+        Print(("quests: %s found via %s (API reports %s, listed %s), %s complete"):format(
+            tostring(questDebug.count), tostring(questDebug.api), tostring(questDebug.reported),
+            tostring(questDebug.listed), tostring(questDebug.done)))
+        Print(("APIs: C_QuestLog.GetInfo=%s GetQuestLogTitle=%s GetNumQuestLogEntries=%s"):format(
+            tostring(C_QuestLog ~= nil and C_QuestLog.GetInfo ~= nil), tostring(GetQuestLogTitle ~= nil),
+            tostring(GetNumQuestLogEntries ~= nil)))
+        if questDebug.error then Print("|cffff2020error:|r " .. questDebug.error) end
+        RefreshBar()
+        return
     elseif cmd == "bar" then
         db.bar = not db.bar
         Print("data bar " .. (db.bar and "on" or "off"))
