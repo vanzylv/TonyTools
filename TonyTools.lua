@@ -31,6 +31,7 @@ local defaults = {
     barHearth        = true,
     xpBar            = true,   -- thin XP bar under the data bar
     barPush          = true,   -- move the buffs down so the bar doesn't cover them
+    hideBlizzXP      = false,  -- hide Blizzard's own XP bar
     minimap          = true,   -- show the minimap button (todo list)
     minimapAngle     = 200,    -- minimap button position, degrees around the minimap
     locked           = true,
@@ -1522,6 +1523,28 @@ local function MakeRoom()
 end
 
 
+-- Blizzard's XP bar. WoW Forever uses the modern UI: the XP bar lives in MainStatusTrackingBarContainer
+-- (a watched reputation goes to SecondaryStatusTrackingBarContainer and is left alone). Older names are
+-- included in case the client has them. Hidden the way Bartender hides Blizzard frames: HideBase where
+-- Edit Mode overrides Hide (avoids taint), then parented to a hidden frame so nothing shows it again.
+-- Turning the option back off needs a /reload to bring the bar back.
+local blizzHider = CreateFrame("Frame")
+blizzHider:Hide()
+local blizzXPHidden = false
+local function ApplyBlizzXP()
+    if not db.hideBlizzXP or blizzXPHidden or InCombatLockdown() then return end
+    for _, name in ipairs({ "MainStatusTrackingBarContainer", "MainMenuExpBar", "MainMenuBarMaxLevelBar" }) do
+        local f = _G[name]
+        if f then
+            pcall(function()
+                if f.HideBase then f:HideBase() else f:Hide() end
+                f:SetParent(blizzHider)
+            end)
+        end
+    end
+    blizzXPHidden = true
+end
+
 -- Showing/hiding the bar touches the secure Hearthstone button, so it waits for combat to end
 local barPending = false
 local function ApplyBar()
@@ -1529,6 +1552,7 @@ local function ApplyBar()
     if InCombatLockdown() then barPending = true return end
     barPending = false
     if db.bar then bar:Show() else bar:Hide(); fHearth:Hide() end
+    ApplyBlizzXP()
     MakeRoom()
     RefreshBar()
 end
@@ -1601,7 +1625,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(620, 500)
+panel:SetSize(620, 520)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -1705,6 +1729,7 @@ Check("barTodo", "Todo count", 24)
 Check("barHearth", "Hearthstone cooldown", 24)
 Check("xpBar", "XP bar under it", 24)
 Check("barPush", "Move my buffs down to make room", 24)
+Check("hideBlizzXP", "Hide Blizzard's XP bar (/reload to undo)")
 
 local masqueNote = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 masqueNote:SetPoint("TOPLEFT", 16 + colX, y - 4)
@@ -1933,6 +1958,10 @@ SlashCmdList.TONYTOOLS = function(input)
         db.bar = not db.bar
         Print("data bar " .. (db.bar and "on" or "off"))
         ApplyBar()
+    elseif cmd == "blizzxp" then
+        db.hideBlizzXP = not db.hideBlizzXP
+        ApplyBar()
+        Print("Blizzard XP bar " .. (db.hideBlizzXP and "hidden" or "will come back after /reload"))
     elseif cmd == "xp" then
         db.xpBar = not db.xpBar
         ApplyBar()
@@ -1980,7 +2009,7 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "lock" then
         db.locked = true; ApplyLock()
     else
-        Print("/tony opens settings. Also: aspect | combat | ammo [number] | pet | fed | bar | xp | aspecticon [size] | cheetah | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+        Print("/tony opens settings. Also: aspect | combat | ammo [number] | pet | fed | bar | xp | blizzxp | aspecticon [size] | cheetah | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end

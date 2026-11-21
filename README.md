@@ -36,6 +36,7 @@ Type `/tony` in game for settings.
 /tony                 open settings
 /tony bar             toggle the data bar
 /tony xp              toggle the XP bar
+/tony blizzxp         hide Blizzard's XP bar (showing it again needs /reload)
 /tony todo [text]     open the todo list, or add an item
 /tony fed             toggle the Well Fed warning
 /tony cheetah         toggle the Cheetah/Pack combat flash
