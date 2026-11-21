@@ -197,6 +197,10 @@ local function NewField(key, icon, secure)
         secure and "SecureActionButtonTemplate" or nil)
     f:SetHeight(BAR_H - 1)
     if secure then
+        f.secure = true
+        f:SetFrameStrata("MEDIUM")
+        f:SetFrameLevel((bar:GetFrameLevel() or 1) + 5)
+        f:Hide()
         f:RegisterForClicks("AnyUp", "AnyDown") -- newer clients fire secure clicks on key-down
     else
         f:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -1241,12 +1245,31 @@ end
 Wire(fQuests)
 
 -- Professions: one field each, created as needed
+-- Spell that opens each profession's window. Gathering skills without a window open the
+-- professions/skills page instead.
+local PROF_SPELL = {
+    ["Alchemy"] = "Alchemy", ["Blacksmithing"] = "Blacksmithing", ["Enchanting"] = "Enchanting",
+    ["Engineering"] = "Engineering", ["Leatherworking"] = "Leatherworking", ["Tailoring"] = "Tailoring",
+    ["First Aid"] = "First Aid", ["Cooking"] = "Cooking", ["Mining"] = "Smelting",
+}
+
+local function OpenSkillsPage()
+    if ToggleProfessionsBook then ToggleProfessionsBook()
+    elseif ToggleCharacter then ToggleCharacter("SkillFrame") end
+end
+
 local profFields = {}
 local function ProfField(i)
     local f = profFields[i]
     if f then return f end
-    f = NewField("prof" .. i, QUESTION)
+    -- secure, so a click can cast the profession spell that opens its window
+    f = NewField("prof" .. i, QUESTION, true)
     SkinIcon(f.ib, barMasque)
+    f:HookScript("OnClick", function(self, button, down)
+        if down then return end
+        if button == "RightButton" then TogglePanel()
+        elseif not self.spell then OpenSkillsPage() end
+    end)
     f.update = function(self)
         local p = self.prof
         local col = p.canTrain and "20ff20" or (p.rank >= p.max and p.max < 300) and "ff8020" or "ffd100"
@@ -1254,14 +1277,12 @@ local function ProfField(i)
         if p.canTrain then s = s .. C("20ff20", "  Train") end
         return s
     end
-    f.click = function()
-        if ToggleCharacter then ToggleCharacter("SkillFrame") end
-    end
     f.tip = function(self, tt)
         local p = self.prof
         tt:AddDoubleLine(p.name, ("%d / %d"):format(p.rank, p.max), 0.67, 0.83, 0.45, 1, 1, 1)
         if p.status and p.status ~= "" then tt:AddLine(p.status) end
-        Hint(tt, "Click: skills   Right-click: TonyTools settings")
+        Hint(tt, (self.spell and ("Click: open " .. self.spell) or "Click: skills")
+            .. "   Right-click: TonyTools settings")
     end
     Wire(f)
     profFields[i] = f
@@ -1320,7 +1341,6 @@ Wire(fTodo)
 
 -- Hearthstone: secure button (click uses it), pinned to the right end of the bar
 local fHearth = NewField("hearth", "Interface\\Icons\\INV_Misc_Rune_01", true)
-fHearth.secure = true
 fHearth:SetAttribute("type1", "item") -- left-click only; right-click opens settings below
 fHearth:SetAttribute("item", "item:" .. HEARTH)
 fHearth:HookScript("OnClick", function(_, button, down)
@@ -1332,8 +1352,6 @@ if fHearth.ib.cd.SetHideCountdownNumbers then fHearth.ib.cd:SetHideCountdownNumb
 SkinIcon(fHearth.ib, barMasque)
 local HEARTH_W = 8 + 16 + 6 + 34 + 10 -- room for "59:59" or "Ready"
 fHearth:SetWidth(HEARTH_W)
-fHearth:SetFrameStrata("MEDIUM")
-fHearth:SetFrameLevel((bar:GetFrameLevel() or 1) + 5)
 fHearth.div:Hide() -- the field before it draws the divider
 fHearth:Hide()
 fHearth.tip = function(self, tt)
@@ -1460,7 +1478,7 @@ RefreshBar = function()
     UpdateHearth()
     UpdateXP()
 
-    if InCombatLockdown() and laidOut then return end -- re-laid out when combat ends
+    if InCombatLockdown() then return end -- the layout catches up when combat ends
 
     local all = { fGuild, fBags, fQuests, fDur, fTodo }
     for _, f in ipairs(profFields) do all[#all + 1] = f end
@@ -1481,16 +1499,26 @@ RefreshBar = function()
     local x = PAD
     for _, f in ipairs(order) do
         f:ClearAllPoints()
-        f:SetPoint("LEFT", bar, "LEFT", x, 0)
+        if f.secure then
+            -- secure buttons can't anchor to the bar (it would become protected), so place them
+            -- on UIParent at the same spot; the bar is centred at the top
+            f:SetPoint("LEFT", UIParent, "TOP", -total / 2 + x, -BAR_H / 2)
+        else
+            f:SetPoint("LEFT", bar, "LEFT", x, 0)
+        end
+        if f.prof then
+            local spell = PROF_SPELL[f.prof.name]
+            f.spell = spell
+            f:SetAttribute("type1", spell and "spell" or nil)
+            f:SetAttribute("spell1", spell)
+        end
         f:Show()
         x = x + f:GetWidth()
     end
-    if not InCombatLockdown() then
-        fHearth:ClearAllPoints()
-        fHearth:SetPoint("LEFT", UIParent, "TOP", -total / 2 + x, -BAR_H / 2)
-        if hearth then fHearth:Show() else fHearth:Hide() end
-        laidOut = true
-    end
+    fHearth:ClearAllPoints()
+    fHearth:SetPoint("LEFT", UIParent, "TOP", -total / 2 + x, -BAR_H / 2)
+    if hearth then fHearth:Show() else fHearth:Hide() end
+    laidOut = true
 end
 
 -- Nudge frames anchored to the top of the screen down so the bar doesn't cover them
@@ -1551,7 +1579,13 @@ local function ApplyBar()
     if not db then return end
     if InCombatLockdown() then barPending = true return end
     barPending = false
-    if db.bar then bar:Show() else bar:Hide(); fHearth:Hide() end
+    if db.bar then
+        bar:Show()
+    else
+        -- secure fields live on UIParent, so they're hidden separately
+        bar:Hide(); fHearth:Hide()
+        for _, f in ipairs(profFields) do f:Hide() end
+    end
     ApplyBlizzXP()
     MakeRoom()
     RefreshBar()
