@@ -1040,20 +1040,33 @@ local function QuestMax()
     return MAX_QUESTLOG_QUESTS or 40
 end
 
-local questCache = { count = 0, done = 0, xp = 0, t = -100 }
--- Quest XP reward for a log entry (questID first, then by selecting the entry)
-local function RewardXP(i, questID)
-    if not GetQuestLogRewardXP then return 0 end
+local questCache = { count = 0, done = 0, xp = 0, money = 0, t = -100 }
+-- A quest log reward (XP or money): by questID first, then by selecting the log entry.
+-- getter is GetQuestLogRewardXP or GetQuestLogRewardMoney.
+local function Reward(getter, i, questID)
+    if not getter then return 0 end
     if questID then
-        local ok, v = pcall(GetQuestLogRewardXP, questID)
+        local ok, v = pcall(getter, questID)
         if ok and type(v) == "number" and v > 0 then return v end
     end
     if SelectQuestLogEntry then
         pcall(SelectQuestLogEntry, i)
-        local ok, v = pcall(GetQuestLogRewardXP)
+        local ok, v = pcall(getter)
         if ok and type(v) == "number" then return v end
     end
     return 0
+end
+
+-- Copper amount as coloured text: "1g 23s", "45s 6c" or "78c"
+local function FormatMoney(copper)
+    copper = math.floor(copper or 0)
+    local g, sv, c = math.floor(copper / 10000), math.floor(copper % 10000 / 100), copper % 100
+    local G = function(n) return C("ffd100", n .. "g") end
+    local S = function(n) return C("c7c7cf", n .. "s") end
+    local K = function(n) return C("e08a4a", n .. "c") end
+    if g > 0 then return sv > 0 and (G(g) .. " " .. S(sv)) or G(g) end
+    if sv > 0 then return c > 0 and (S(sv) .. " " .. K(c)) or S(sv) end
+    return K(c)
 end
 
 -- Reads the quest log with whichever API this client has.
@@ -1100,20 +1113,22 @@ local function ScanQuests()
         if db then db.questError = questDebug.error end
         return questCache
     end
-    local done, total, doneNames = 0, 0, {}
+    local done, total, money, doneNames = 0, 0, 0, {}
     for _, q in ipairs(list) do
         if q.complete then
             done = done + 1
-            local reward = RewardXP(q.index, q.questID)
-            total = total + reward
-            doneNames[#doneNames + 1] = { title = q.title, xp = reward }
+            local xpReward = Reward(GetQuestLogRewardXP, q.index, q.questID)
+            local moneyReward = Reward(GetQuestLogRewardMoney, q.index, q.questID)
+            total = total + xpReward
+            money = money + moneyReward
+            doneNames[#doneNames + 1] = { title = q.title, xp = xpReward, money = moneyReward }
         end
     end
     if selected and selected > 0 and SelectQuestLogEntry then pcall(SelectQuestLogEntry, selected) end
     -- the API count includes quests under collapsed headers; the list only has the visible ones
     local count = math.max(reported or 0, #list)
     questDebug = { api = api, reported = reported, listed = #list, count = count, done = done }
-    questCache = { count = count, done = done, xp = total, list = doneNames, t = GetTime() }
+    questCache = { count = count, done = done, xp = total, money = money, list = doneNames, t = GetTime() }
     return questCache
 end
 
@@ -1224,7 +1239,10 @@ fQuests.update = function()
     local max = QuestMax()
     local col = q.count >= max and "ff2020" or q.count >= max - 3 and "ffa020" or "ffffff"
     local s = C(col, q.count) .. C("b0b0b0", "/" .. max)
-    if q.done > 0 then s = s .. C("ffc826", "  " .. q.done .. " done") end
+    if q.done > 0 then
+        s = s .. C("ffc826", "  " .. q.done .. " done")
+        if (q.money or 0) > 0 then s = s .. C("b0b0b0", " (") .. FormatMoney(q.money) .. C("b0b0b0", ")") end
+    end
     return s
 end
 fQuests.click = function()
@@ -1237,9 +1255,14 @@ fQuests.tip = function(self, tt)
     tt:AddDoubleLine("Quests", ("%d / %d"):format(q.count, QuestMax()), 0.67, 0.83, 0.45, 1, 1, 1)
     if q.done > 0 then
         tt:AddLine(" ")
-        tt:AddDoubleLine("Ready to hand in", Short(q.xp) .. " XP", 1, 0.78, 0.15, 1, 0.78, 0.15)
+        local totalText = Short(q.xp) .. " XP"
+        if (q.money or 0) > 0 then totalText = totalText .. "  " .. FormatMoney(q.money) end
+        tt:AddDoubleLine("Ready to hand in", totalText, 1, 0.78, 0.15, 1, 0.78, 0.15)
         for _, d in ipairs(q.list or {}) do
-            tt:AddDoubleLine("  " .. d.title, d.xp > 0 and (Short(d.xp) .. " XP") or "", 1, 1, 1, 0.8, 0.8, 0.8)
+            local parts = {}
+            if d.xp > 0 then parts[#parts + 1] = Short(d.xp) .. " XP" end
+            if (d.money or 0) > 0 then parts[#parts + 1] = FormatMoney(d.money) end
+            tt:AddDoubleLine("  " .. d.title, table.concat(parts, "  "), 1, 1, 1, 0.8, 0.8, 0.8)
         end
     end
     Hint(tt, "Click: quest log   Right-click: TonyTools settings")
