@@ -1404,6 +1404,18 @@ do
         flyout:Show()
     end
 
+    -- is the cursor over a frame? the frame method works on every client; the old global
+    -- MouseIsOver helper isn't guaranteed on WoW Forever's modern UI
+    local function Over(f)
+        if f.IsMouseOver then return f:IsMouseOver() end
+        if MouseIsOver then return MouseIsOver(f) end
+        return false
+    end
+
+    local function CloseFlyout()
+        if not InCombatLockdown() then flyout:Hide() end
+    end
+
     flyout:SetScript("OnUpdate", function(self, elapsed)
         if self.fade then
             self.fade = self.fade + elapsed
@@ -1411,11 +1423,27 @@ do
             self:SetAlpha(a)
             if a >= 1 then self.fade = nil end
         end
-        if MouseIsOver(fProfs) or MouseIsOver(self) then
+        local ok, over = pcall(function() return Over(fProfs) or Over(self) end)
+        if ok and over then
             flyGrace = 0
         else
+            -- if the check itself fails, close rather than stay stuck open
             flyGrace = flyGrace + elapsed
-            if flyGrace > 0.25 and not InCombatLockdown() then self:Hide() end
+            if flyGrace > 0.25 then CloseFlyout() end
+        end
+    end)
+
+    -- clicking anywhere outside the panel also closes it
+    flyout:SetScript("OnShow", function(self)
+        pcall(self.RegisterEvent, self, "GLOBAL_MOUSE_DOWN")
+    end)
+    flyout:SetScript("OnHide", function(self)
+        pcall(self.UnregisterEvent, self, "GLOBAL_MOUSE_DOWN")
+    end)
+    flyout:SetScript("OnEvent", function(self, event)
+        if event == "GLOBAL_MOUSE_DOWN" then
+            local ok, over = pcall(function() return Over(fProfs) or Over(self) end)
+            if not (ok and over) then CloseFlyout() end
         end
     end)
 
