@@ -1240,7 +1240,7 @@ fQuests.update = function()
     local col = q.count >= max and "ff2020" or q.count >= max - 3 and "ffa020" or "ffffff"
     local s = C(col, q.count) .. C("b0b0b0", "/" .. max)
     if q.done > 0 then
-        s = s .. C("ffc826", "  " .. q.done .. " done")
+        s = s .. C("ffc826", "  " .. q.done)
         if (q.money or 0) > 0 then s = s .. C("b0b0b0", " (") .. FormatMoney(q.money) .. C("b0b0b0", ")") end
     end
     return s
