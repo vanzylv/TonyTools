@@ -120,7 +120,8 @@ end)
 -- Field icons are skinned by Masque (group "TonyTools > Data Bar") like Bartender.
 ------------------------------------------------------------
 local Masque = LibStub and LibStub("Masque", true)
-local BAR_H, XP_H = 22, 6
+local BAR_H, XP_H = 26, 6
+local BAR_ICON, BAR_FONT_SIZE = 20, 14 -- icon size and text size on the bar and its drop-down
 local BAR_FONT = "Fonts\\ARIALN.TTF"
 local RefreshBar -- defined with the bar fields further down
 
@@ -211,7 +212,7 @@ local function NewField(key, icon, secure)
     hl:SetColorTexture(1, 1, 1, 0.06)
 
     local ib = CreateFrame("Button", nil, f)
-    ib:SetSize(16, 16)
+    ib:SetSize(BAR_ICON, BAR_ICON)
     ib:SetPoint("LEFT", f, "LEFT", 8, 0)
     ib:EnableMouse(false)
     ib.icon = ib:CreateTexture(nil, "BACKGROUND")
@@ -220,7 +221,7 @@ local function NewField(key, icon, secure)
     f.ib = ib
 
     f.text = f:CreateFontString(nil, "OVERLAY")
-    f.text:SetFont(BAR_FONT, 12, "")
+    f.text:SetFont(BAR_FONT, BAR_FONT_SIZE, "")
     f.text:SetShadowOffset(1, -1)
     f.text:SetShadowColor(0, 0, 0, 1)
     f.text:SetPoint("LEFT", ib, "RIGHT", 6, 0)
@@ -1265,7 +1266,7 @@ end
 local fProfs, flyout
 do
     local profRows = {}
-    local ROW_H = 22
+    local ROW_H = BAR_H
 
     local function ProfColour(p)
         if p.canTrain then return "20ff20" end
@@ -1330,7 +1331,7 @@ do
         hl:SetColorTexture(1, 1, 1, 0.07)
 
         local ib = CreateFrame("Button", nil, r)
-        ib:SetSize(16, 16)
+        ib:SetSize(BAR_ICON, BAR_ICON)
         ib:SetPoint("LEFT", r, "LEFT", 8, 0)
         ib:EnableMouse(false)
         ib.icon = ib:CreateTexture(nil, "BACKGROUND")
@@ -1345,11 +1346,11 @@ do
             fs:SetShadowColor(0, 0, 0, 1)
             return fs
         end
-        r.name = FS(12)
+        r.name = FS(BAR_FONT_SIZE)
         r.name:SetPoint("LEFT", ib, "RIGHT", 7, 0)
-        r.status = FS(11)
+        r.status = FS(BAR_FONT_SIZE - 1)
         r.status:SetPoint("LEFT", r.name, "RIGHT", 8, 0)
-        r.rank = FS(12)
+        r.rank = FS(BAR_FONT_SIZE)
         r.rank:SetPoint("RIGHT", r, "RIGHT", -10, 0)
         r.rank:SetJustifyH("RIGHT")
 
@@ -1377,7 +1378,7 @@ do
             r.spell = spell
             r:SetAttribute("type1", spell and "spell" or nil)
             r:SetAttribute("spell1", spell)
-            local w = 8 + 16 + 7 + r.name:GetStringWidth() + 8 + r.status:GetStringWidth()
+            local w = 8 + BAR_ICON + 7 + r.name:GetStringWidth() + 8 + r.status:GetStringWidth()
                 + 16 + r.rank:GetStringWidth() + 10
             width = math.max(width, math.ceil(w))
             r:ClearAllPoints()
@@ -1510,7 +1511,7 @@ fHearth.ib.cd = CreateFrame("Cooldown", nil, fHearth.ib, "CooldownFrameTemplate"
 fHearth.ib.cd:SetAllPoints()
 if fHearth.ib.cd.SetHideCountdownNumbers then fHearth.ib.cd:SetHideCountdownNumbers(true) end
 SkinIcon(fHearth.ib, barMasque)
-local HEARTH_W = 8 + 16 + 6 + 34 + 10 -- room for "59:59" or "Ready"
+local HEARTH_W = 8 + BAR_ICON + 6 + math.ceil(BAR_FONT_SIZE * 3) + 10 -- room for "59:59" or "Ready"
 fHearth:SetWidth(HEARTH_W)
 fHearth.div:Hide() -- the field before it draws the divider
 fHearth:Hide()
@@ -1636,7 +1637,7 @@ RefreshBar = function()
     local hearth = db.barHearth
     local total = 0
     for i, f in ipairs(order) do
-        local w = 8 + 16 + 6 + math.ceil(f.text:GetStringWidth()) + 12
+        local w = 8 + BAR_ICON + 6 + math.ceil(f.text:GetStringWidth()) + 12
         f:SetWidth(w)
         total = total + w
         if i == #order and not hearth then f.div:Hide() else f.div:Show() end
