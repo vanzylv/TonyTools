@@ -21,7 +21,7 @@ Type `/tony` in game for settings.
   - **Guild:** members online. Click opens the guild window.
   - **Bags:** free bag slots. Click opens bags.
   - **Quests:** quest count out of the cap, plus how many are complete.
-  - **Professions:** one field per profession, with a "Train" alert. Click opens that profession's window.
+  - **Professions:** one stacked field. Hover it to drop down the list, and click a profession to open its window.
   - **Durability:** overall and the most damaged item.
   - **Todo:** item count.
   - **Hearthstone:** cooldown. Click uses it.

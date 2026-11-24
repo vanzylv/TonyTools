@@ -21,7 +21,6 @@ local defaults = {
     wellFedCombatOnly = false, -- only show the Well Fed warning in combat
     sound            = true,   -- play a sound when a warning appears
     profs            = true,   -- show professions on the data bar
-    profsOnlyTrain   = false,  -- only list professions that can be trained
     bar              = true,   -- data bar along the top of the screen
     barGuild         = true,
     barBags          = true,
@@ -144,42 +143,44 @@ bar:Hide()
 -- The middle is one gradient texture; each sloped end is BAR_H one-pixel slices that get
 -- shorter towards the edge, with a green pixel at the foot of each so the underline runs
 -- up the slope. The XP strip below continues the same slope.
-local BG_TOP    = { 0.12, 0.12, 0.14, 0.92 }
-local BG_BOTTOM = { 0.03, 0.03, 0.04, 0.92 }
-local ACCENT    = { 0.67, 0.83, 0.45, 0.6 }
+local ACCENT = { 0.67, 0.83, 0.45, 0.6 }
 local PAD = BAR_H -- horizontal space taken by each sloped end
+do
+    local BG_TOP    = { 0.12, 0.12, 0.14, 0.92 }
+    local BG_BOTTOM = { 0.03, 0.03, 0.04, 0.92 }
 
-local barBg = bar:CreateTexture(nil, "BACKGROUND")
-barBg:SetPoint("TOPLEFT", PAD, 0)
-barBg:SetPoint("BOTTOMRIGHT", -PAD, 0)
-Gradient(barBg, BG_BOTTOM[1], BG_BOTTOM[2], BG_BOTTOM[3], BG_BOTTOM[4], BG_TOP[1], BG_TOP[2], BG_TOP[3], BG_TOP[4])
+    local barBg = bar:CreateTexture(nil, "BACKGROUND")
+    barBg:SetPoint("TOPLEFT", PAD, 0)
+    barBg:SetPoint("BOTTOMRIGHT", -PAD, 0)
+    Gradient(barBg, BG_BOTTOM[1], BG_BOTTOM[2], BG_BOTTOM[3], BG_BOTTOM[4], BG_TOP[1], BG_TOP[2], BG_TOP[3], BG_TOP[4])
 
-local function Lerp(a, b, t) return a + (b - a) * t end
-for i = 0, PAD - 1 do
-    local h = i + 1 -- slice height: 1 at the very edge, BAR_H next to the middle
-    local t = h / BAR_H
-    for _, side in ipairs({ "LEFT", "RIGHT" }) do
-        local x = side == "LEFT" and i or -i
-        local slice = bar:CreateTexture(nil, "BACKGROUND")
-        slice:SetSize(1, h)
-        slice:SetPoint("TOP" .. side, bar, "TOP" .. side, x, 0)
-        -- same gradient as the middle, cut off at this slice's depth
-        Gradient(slice, Lerp(BG_TOP[1], BG_BOTTOM[1], t), Lerp(BG_TOP[2], BG_BOTTOM[2], t),
-            Lerp(BG_TOP[3], BG_BOTTOM[3], t), BG_TOP[4], BG_TOP[1], BG_TOP[2], BG_TOP[3], BG_TOP[4])
-        local edge = bar:CreateTexture(nil, "BORDER")
-        edge:SetSize(1, 1)
-        edge:SetPoint("TOP" .. side, bar, "TOP" .. side, x, -(h - 1))
-        edge:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
+    local function Lerp(a, b, t) return a + (b - a) * t end
+    for i = 0, PAD - 1 do
+        local h = i + 1 -- slice height: 1 at the very edge, BAR_H next to the middle
+        local t = h / BAR_H
+        for _, side in ipairs({ "LEFT", "RIGHT" }) do
+            local x = side == "LEFT" and i or -i
+            local slice = bar:CreateTexture(nil, "BACKGROUND")
+            slice:SetSize(1, h)
+            slice:SetPoint("TOP" .. side, bar, "TOP" .. side, x, 0)
+            -- same gradient as the middle, cut off at this slice's depth
+            Gradient(slice, Lerp(BG_TOP[1], BG_BOTTOM[1], t), Lerp(BG_TOP[2], BG_BOTTOM[2], t),
+                Lerp(BG_TOP[3], BG_BOTTOM[3], t), BG_TOP[4], BG_TOP[1], BG_TOP[2], BG_TOP[3], BG_TOP[4])
+            local edge = bar:CreateTexture(nil, "BORDER")
+            edge:SetSize(1, 1)
+            edge:SetPoint("TOP" .. side, bar, "TOP" .. side, x, -(h - 1))
+            edge:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
+        end
     end
+
+    local barTopShine = bar:CreateTexture(nil, "BORDER")
+    barTopShine:SetPoint("TOPLEFT"); barTopShine:SetPoint("TOPRIGHT"); barTopShine:SetHeight(1)
+    barTopShine:SetColorTexture(1, 1, 1, 0.06)
+
+    local barLine = bar:CreateTexture(nil, "BORDER")
+    barLine:SetPoint("BOTTOMLEFT", PAD, 0); barLine:SetPoint("BOTTOMRIGHT", -PAD, 0); barLine:SetHeight(1)
+    barLine:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
 end
-
-local barTopShine = bar:CreateTexture(nil, "BORDER")
-barTopShine:SetPoint("TOPLEFT"); barTopShine:SetPoint("TOPRIGHT"); barTopShine:SetHeight(1)
-barTopShine:SetColorTexture(1, 1, 1, 0.06)
-
-local barLine = bar:CreateTexture(nil, "BORDER")
-barLine:SetPoint("BOTTOMLEFT", PAD, 0); barLine:SetPoint("BOTTOMRIGHT", -PAD, 0); barLine:SetHeight(1)
-barLine:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
 
 -- right-click empty space on the bar for settings (TogglePanel is set up later)
 bar:EnableMouse(true)
@@ -1258,35 +1259,194 @@ local function OpenSkillsPage()
     elseif ToggleCharacter then ToggleCharacter("SkillFrame") end
 end
 
-local profFields = {}
-local function ProfField(i)
-    local f = profFields[i]
-    if f then return f end
-    -- secure, so a click can cast the profession spell that opens its window
-    f = NewField("prof" .. i, QUESTION, true)
-    SkinIcon(f.ib, barMasque)
-    f:HookScript("OnClick", function(self, button, down)
-        if down then return end
-        if button == "RightButton" then TogglePanel()
-        elseif not self.spell then OpenSkillsPage() end
+-- Professions: one field on the bar; hovering it drops a panel down with every profession.
+-- Each row is a secure button that casts the profession's spell to open its window.
+-- Secure frames can't be shown or moved in combat, so in combat hovering shows a tooltip instead.
+local fProfs, flyout
+do
+    local profRows = {}
+    local ROW_H = 22
+
+    local function ProfColour(p)
+        if p.canTrain then return "20ff20" end
+        if p.rank >= p.max and p.max < 300 then return "ff8020" end
+        return "ffd100"
+    end
+
+    fProfs = NewField("profs", "Interface\\Icons\\INV_Misc_Book_09")
+    SkinIcon(fProfs.ib, barMasque)
+
+    -- drop-down panel; lives on UIParent because its rows are secure
+    flyout = CreateFrame("Frame", "TonyToolsProfFlyout", UIParent)
+    flyout:SetFrameStrata("MEDIUM")
+    flyout:SetFrameLevel((bar:GetFrameLevel() or 1) + 8)
+    flyout:SetClampedToScreen(true)
+    flyout:EnableMouse(true)
+    flyout:Hide()
+
+    local FLY_BG = { 0.06, 0.06, 0.08, 0.96 }
+    local FLY_CUT = 8 -- 45-degree cut on the bottom corners, to match the bar
+    local flyBg = flyout:CreateTexture(nil, "BACKGROUND")
+    flyBg:SetPoint("TOPLEFT")
+    flyBg:SetPoint("BOTTOMRIGHT", 0, FLY_CUT)
+    flyBg:SetColorTexture(FLY_BG[1], FLY_BG[2], FLY_BG[3], FLY_BG[4])
+    local flyFoot = flyout:CreateTexture(nil, "BACKGROUND")
+    flyFoot:SetPoint("BOTTOMLEFT", FLY_CUT, 0)
+    flyFoot:SetPoint("BOTTOMRIGHT", -FLY_CUT, 0)
+    flyFoot:SetHeight(FLY_CUT)
+    flyFoot:SetColorTexture(FLY_BG[1], FLY_BG[2], FLY_BG[3], FLY_BG[4])
+    for i = 0, FLY_CUT - 1 do
+        for _, side in ipairs({ "LEFT", "RIGHT" }) do
+            local slice = flyout:CreateTexture(nil, "BACKGROUND")
+            slice:SetSize(1, FLY_CUT - i)
+            slice:SetPoint("TOP" .. side, flyBg, "BOTTOM" .. side, side == "LEFT" and i or -i, 0)
+            slice:SetColorTexture(FLY_BG[1], FLY_BG[2], FLY_BG[3], FLY_BG[4])
+            local edge = flyout:CreateTexture(nil, "BORDER")
+            edge:SetSize(1, 1)
+            edge:SetPoint("TOP" .. side, flyBg, "BOTTOM" .. side, side == "LEFT" and i or -i, -(FLY_CUT - i - 1))
+            edge:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
+        end
+    end
+    local flyTop = flyout:CreateTexture(nil, "BORDER")
+    flyTop:SetPoint("TOPLEFT"); flyTop:SetPoint("TOPRIGHT"); flyTop:SetHeight(1)
+    flyTop:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
+    local flyBottom = flyout:CreateTexture(nil, "BORDER")
+    flyBottom:SetPoint("BOTTOMLEFT", FLY_CUT, 0); flyBottom:SetPoint("BOTTOMRIGHT", -FLY_CUT, 0); flyBottom:SetHeight(1)
+    flyBottom:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
+    for _, side in ipairs({ "LEFT", "RIGHT" }) do
+        local e = flyout:CreateTexture(nil, "BORDER")
+        e:SetPoint("TOP" .. side); e:SetPoint("BOTTOM" .. side, flyBg, "BOTTOM" .. side); e:SetWidth(1)
+        e:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
+    end
+
+    local function ProfRow(i)
+        local r = profRows[i]
+        if r then return r end
+        r = CreateFrame("Button", "TonyToolsProfRow" .. i, flyout, "SecureActionButtonTemplate")
+        r:SetHeight(ROW_H)
+        r:RegisterForClicks("AnyUp", "AnyDown")
+        local hl = r:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 1, 1, 0.07)
+
+        local ib = CreateFrame("Button", nil, r)
+        ib:SetSize(16, 16)
+        ib:SetPoint("LEFT", r, "LEFT", 8, 0)
+        ib:EnableMouse(false)
+        ib.icon = ib:CreateTexture(nil, "BACKGROUND")
+        ib.icon:SetAllPoints()
+        r.ib = ib
+        SkinIcon(ib, barMasque)
+
+        local function FS(size)
+            local fs = r:CreateFontString(nil, "OVERLAY")
+            fs:SetFont(BAR_FONT, size, "")
+            fs:SetShadowOffset(1, -1)
+            fs:SetShadowColor(0, 0, 0, 1)
+            return fs
+        end
+        r.name = FS(12)
+        r.name:SetPoint("LEFT", ib, "RIGHT", 7, 0)
+        r.status = FS(11)
+        r.status:SetPoint("LEFT", r.name, "RIGHT", 8, 0)
+        r.rank = FS(12)
+        r.rank:SetPoint("RIGHT", r, "RIGHT", -10, 0)
+        r.rank:SetJustifyH("RIGHT")
+
+        r:HookScript("OnClick", function(self, button, down)
+            if down then return end
+            if button == "RightButton" then TogglePanel()
+            elseif not self.spell then OpenSkillsPage() end
+        end)
+        profRows[i] = r
+        return r
+    end
+
+    -- Fill the rows and size the panel (out of combat only: the rows are secure)
+    local function BuildFlyout()
+        if InCombatLockdown() then return false end
+        local width = 120
+        for i, p in ipairs(profList) do
+            local r = ProfRow(i)
+            r.prof = p
+            r.ib.icon:SetTexture(PROF_ICONS[p.name] or QUESTION)
+            r.name:SetText(p.name)
+            r.status:SetText(p.status or "")
+            r.rank:SetText(C(ProfColour(p), p.rank) .. C("b0b0b0", "/" .. p.max))
+            local spell = PROF_SPELL[p.name]
+            r.spell = spell
+            r:SetAttribute("type1", spell and "spell" or nil)
+            r:SetAttribute("spell1", spell)
+            local w = 8 + 16 + 7 + r.name:GetStringWidth() + 8 + r.status:GetStringWidth()
+                + 16 + r.rank:GetStringWidth() + 10
+            width = math.max(width, math.ceil(w))
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", flyout, "TOPLEFT", 0, -4 - (i - 1) * ROW_H)
+            r:SetPoint("TOPRIGHT", flyout, "TOPRIGHT", 0, -4 - (i - 1) * ROW_H)
+            r:Show()
+        end
+        for i = #profList + 1, #profRows do profRows[i]:Hide() end
+        flyout:SetSize(width, 4 + #profList * ROW_H + 4 + FLY_CUT)
+        return #profList > 0
+    end
+
+    -- open under the field; close shortly after the mouse leaves both
+    local flyGrace = 0
+    local function OpenFlyout()
+        if not BuildFlyout() then return end
+        flyout:ClearAllPoints()
+        -- the bar is centred at the top, so the field's screen position is known from the layout
+        flyout:SetPoint("TOPLEFT", UIParent, "TOP", fProfs.screenX or 0, -BAR_H)
+        flyout:SetAlpha(0)
+        flyout.fade = 0
+        flyGrace = 0
+        flyout:Show()
+    end
+
+    flyout:SetScript("OnUpdate", function(self, elapsed)
+        if self.fade then
+            self.fade = self.fade + elapsed
+            local a = math.min(1, self.fade / 0.12)
+            self:SetAlpha(a)
+            if a >= 1 then self.fade = nil end
+        end
+        if MouseIsOver(fProfs) or MouseIsOver(self) then
+            flyGrace = 0
+        else
+            flyGrace = flyGrace + elapsed
+            if flyGrace > 0.25 and not InCombatLockdown() then self:Hide() end
+        end
     end)
-    f.update = function(self)
-        local p = self.prof
-        local col = p.canTrain and "20ff20" or (p.rank >= p.max and p.max < 300) and "ff8020" or "ffd100"
-        local s = C(col, p.rank) .. C("b0b0b0", "/" .. p.max)
-        if p.canTrain then s = s .. C("20ff20", "  Train") end
-        return s
+
+    fProfs.update = function(self)
+        local n, train, trainIcon = #profList, 0, nil
+        for _, p in ipairs(profList) do
+            if p.canTrain then train = train + 1; trainIcon = trainIcon or PROF_ICONS[p.name] end
+        end
+        self.ib.icon:SetTexture(trainIcon or "Interface\\Icons\\INV_Misc_Book_09")
+        if n == 0 then return C("9d9d9d", "No professions") end
+        if train > 0 then return C("20ff20", train .. " to train") end
+        return C("ffffff", n) .. C("b0b0b0", " professions")
     end
-    f.tip = function(self, tt)
-        local p = self.prof
-        tt:AddDoubleLine(p.name, ("%d / %d"):format(p.rank, p.max), 0.67, 0.83, 0.45, 1, 1, 1)
-        if p.status and p.status ~= "" then tt:AddLine(p.status) end
-        Hint(tt, (self.spell and ("Click: open " .. self.spell) or "Click: skills")
-            .. "   Right-click: TonyTools settings")
+    fProfs.click = function() OpenSkillsPage() end
+    fProfs.tip = function(self, tt) -- only used in combat, when the panel can't open
+        tt:AddLine("Professions", 0.67, 0.83, 0.45)
+        for _, p in ipairs(profList) do
+            tt:AddDoubleLine(p.name .. ((p.status and p.status ~= "") and ("  " .. p.status) or ""),
+                C(ProfColour(p), p.rank) .. C("b0b0b0", "/" .. p.max), 1, 1, 1, 1, 1, 1)
+        end
+        Hint(tt, "Out of combat: hover to open the list")
     end
-    Wire(f)
-    profFields[i] = f
-    return f
+    Wire(fProfs)
+    fProfs:SetScript("OnEnter", function(self)
+        if InCombatLockdown() then
+            TipOwner(self)
+            self.tip(self, GameTooltip)
+            GameTooltip:Show()
+        else
+            OpenFlyout()
+        end
+    end)
 end
 
 -- Durability
@@ -1460,19 +1620,7 @@ RefreshBar = function()
     Add(fGuild, db.barGuild)
     Add(fBags, db.barBags)
     Add(fQuests, db.barQuests)
-    local shown = 0
-    if db.profs then
-        for _, p in ipairs(profList) do
-            if p.canTrain or not db.profsOnlyTrain then
-                shown = shown + 1
-                local f = ProfField(shown)
-                f.prof = p
-                f.ib.icon:SetTexture(PROF_ICONS[p.name] or QUESTION)
-                Add(f, true)
-            end
-        end
-    end
-    for i = shown + 1, #profFields do profFields[i].want = false end
+    Add(fProfs, db.profs)
     Add(fDur, db.barDurability and GetDurability() ~= nil)
     Add(fTodo, db.barTodo)
     UpdateHearth()
@@ -1480,9 +1628,10 @@ RefreshBar = function()
 
     if InCombatLockdown() then return end -- the layout catches up when combat ends
 
-    local all = { fGuild, fBags, fQuests, fDur, fTodo }
-    for _, f in ipairs(profFields) do all[#all + 1] = f end
-    for _, f in ipairs(all) do if not f.want then f:Hide() end end
+    for _, f in ipairs({ fGuild, fBags, fQuests, fProfs, fDur, fTodo }) do
+        if not f.want then f:Hide() end
+    end
+    if not fProfs.want then flyout:Hide() end
 
     local hearth = db.barHearth
     local total = 0
@@ -1506,12 +1655,7 @@ RefreshBar = function()
         else
             f:SetPoint("LEFT", bar, "LEFT", x, 0)
         end
-        if f.prof then
-            local spell = PROF_SPELL[f.prof.name]
-            f.spell = spell
-            f:SetAttribute("type1", spell and "spell" or nil)
-            f:SetAttribute("spell1", spell)
-        end
+        f.screenX = -total / 2 + x -- left edge relative to the top centre of the screen
         f:Show()
         x = x + f:GetWidth()
     end
@@ -1584,7 +1728,7 @@ local function ApplyBar()
     else
         -- secure fields live on UIParent, so they're hidden separately
         bar:Hide(); fHearth:Hide()
-        for _, f in ipairs(profFields) do f:Hide() end
+        flyout:Hide()
     end
     ApplyBlizzXP()
     MakeRoom()
@@ -1756,8 +1900,7 @@ Check("bar", "Show the data bar")
 Check("barGuild", "Guild members online", 24)
 Check("barBags", "Free bag slots", 24)
 Check("barQuests", "Quest count", 24)
-Check("profs", "Profession levels", 24)
-Check("profsOnlyTrain", "Only ones I can train", 48)
+Check("profs", "Professions (hover to list them)", 24)
 Check("barDurability", "Durability", 24)
 Check("barTodo", "Todo count", 24)
 Check("barHearth", "Hearthstone cooldown", 24)
@@ -1791,7 +1934,6 @@ local function RefreshPanel()
                          "barHearth", "xpBar", "barPush" }) do
         if db.bar then checks[k]:Enable() else checks[k]:Disable() end
     end
-    if db.profs and db.bar then checks.profsOnlyTrain:Enable() else checks.profsOnlyTrain:Disable() end
     thBox:SetText(tostring(db.ammoThreshold))
     lockBtn:SetText(db.locked and "Move displays" or "Lock displays")
 end
@@ -1861,6 +2003,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         ApplyBar()
         return
     end
+    if event == "PLAYER_REGEN_DISABLED" then flyout:Hide() end
     if event == "PLAYER_REGEN_ENABLED" then
         if barPending then ApplyBar() else RefreshBar() end -- catch up on layout changes from combat
     end
