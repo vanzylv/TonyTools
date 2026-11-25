@@ -27,6 +27,7 @@ local defaults = {
     barQuests        = true,
     barDurability    = true,
     barTodo          = true,
+    barPing          = true,   -- home (local) and world latency
     barHearth        = true,
     xpBar            = true,   -- thin XP bar under the data bar
     barPush          = true,   -- move the buffs down so the bar doesn't cover them
@@ -1551,6 +1552,67 @@ fTodo.tip = function(self, tt)
 end
 Wire(fTodo)
 
+-- Ping: home (local) and world latency, with a little three-bar signal icon
+local fPing, UpdatePing
+do
+    local function PingColour(ms)
+        if ms < 100 then return "20ff20", 0.13, 1, 0.13 end
+        if ms < 250 then return "ffd100", 1, 0.82, 0 end
+        return "ff2020", 1, 0.13, 0.13
+    end
+
+    fPing = NewField("ping", nil)
+    fPing.ib.icon:Hide() -- drawn as signal bars instead of an icon texture
+    local bars = {}
+    local BW, GAP = math.floor(BAR_ICON / 4), math.max(1, math.floor(BAR_ICON / 10))
+    for i = 1, 3 do
+        local b = fPing.ib:CreateTexture(nil, "ARTWORK")
+        b:SetSize(BW, math.floor(BAR_ICON * (0.3 + 0.35 * (i - 1))))
+        b:SetPoint("BOTTOMLEFT", fPing.ib, "BOTTOMLEFT", (i - 1) * (BW + GAP) + 1, 1)
+        bars[i] = b
+    end
+
+    local function NetStats()
+        if not GetNetStats then return nil end
+        local inKB, outKB, home, world = GetNetStats()
+        return home or 0, world or home or 0, inKB or 0, outKB or 0
+    end
+
+    fPing.update = function()
+        local home, world = NetStats()
+        if not home then return C("9d9d9d", "?") end
+        -- signal bars follow the worse of the two
+        local worst = math.max(home, world)
+        local lit = worst < 100 and 3 or worst < 250 and 2 or 1
+        local _, r, g, b = PingColour(worst)
+        for i, bar in ipairs(bars) do
+            if i <= lit then bar:SetColorTexture(r, g, b, 1) else bar:SetColorTexture(0.35, 0.35, 0.35, 0.8) end
+        end
+        return C((PingColour(home)), home) .. C("b0b0b0", " / ") .. C((PingColour(world)), world) .. C("b0b0b0", " ms")
+    end
+    fPing.tip = function(self, tt)
+        local home, world, inKB, outKB = NetStats()
+        tt:AddLine("Latency", 0.67, 0.83, 0.45)
+        if home then
+            tt:AddDoubleLine("Home (local)", home .. " ms", 1, 1, 1, 1, 1, 1)
+            tt:AddDoubleLine("World", world .. " ms", 1, 1, 1, 1, 1, 1)
+            tt:AddDoubleLine("Bandwidth in / out", ("%.2f / %.2f KB/s"):format(inKB, outKB), 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
+        end
+        if GetFramerate then tt:AddDoubleLine("Framerate", ("%.0f fps"):format(GetFramerate()), 0.8, 0.8, 0.8, 0.8, 0.8, 0.8) end
+        tt:AddLine("Home: you to your realm's chat/login server. World: you to the game world.", 0.6, 0.6, 0.6, true)
+        Hint(tt, "Right-click: TonyTools settings")
+    end
+    Wire(fPing)
+
+    -- the game refreshes latency about every 30s; check each second and re-fit the bar if the text width changes
+    UpdatePing = function()
+        if not db or not db.bar or not db.barPing or not fPing:IsShown() then return end
+        local before = fPing.text:GetStringWidth()
+        fPing.text:SetText(fPing.update(fPing))
+        if math.abs(fPing.text:GetStringWidth() - before) >= 1 then RefreshBar() end
+    end
+end
+
 -- Hearthstone: secure button (click uses it), pinned to the right end of the bar
 local fHearth = NewField("hearth", "Interface\\Icons\\INV_Misc_Rune_01", true)
 fHearth:SetAttribute("type1", "item") -- left-click only; right-click opens settings below
@@ -1675,12 +1737,13 @@ RefreshBar = function()
     Add(fProfs, db.profs)
     Add(fDur, db.barDurability and GetDurability() ~= nil)
     Add(fTodo, db.barTodo)
+    Add(fPing, db.barPing)
     UpdateHearth()
     UpdateXP()
 
     if InCombatLockdown() then return end -- the layout catches up when combat ends
 
-    for _, f in ipairs({ fGuild, fBags, fQuests, fProfs, fDur, fTodo }) do
+    for _, f in ipairs({ fGuild, fBags, fQuests, fProfs, fDur, fTodo, fPing }) do
         if not f.want then f:Hide() end
     end
     if not fProfs.want then flyout:Hide() end
@@ -1955,6 +2018,7 @@ Check("barQuests", "Quest count", 24)
 Check("profs", "Professions (hover to list them)", 24)
 Check("barDurability", "Durability", 24)
 Check("barTodo", "Todo count", 24)
+Check("barPing", "Ping (home / world)", 24)
 Check("barHearth", "Hearthstone cooldown", 24)
 Check("xpBar", "XP bar under it", 24)
 Check("barPush", "Move my buffs down to make room", 24)
@@ -1983,7 +2047,7 @@ local function RefreshPanel()
     if db.aspectIcon then checks.cheetahFlash:Enable() else checks.cheetahFlash:Disable() end
     if db.wellFed then checks.wellFedCombatOnly:Enable() else checks.wellFedCombatOnly:Disable() end
     for _, k in ipairs({ "barGuild", "barBags", "barQuests", "profs", "barDurability", "barTodo",
-                         "barHearth", "xpBar", "barPush" }) do
+                         "barPing", "barHearth", "xpBar", "barPush" }) do
         if db.bar then checks[k]:Enable() else checks[k]:Disable() end
     end
     thBox:SetText(tostring(db.ammoThreshold))
@@ -2115,7 +2179,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         RequestRoster(true)
         C_Timer.After(5, function() RequestRoster(true); pcall(ScanQuests); ApplyBar() end)
         C_Timer.NewTicker(60, function() RequestRoster(true) end)
-        C_Timer.NewTicker(1, UpdateHearth)
+        C_Timer.NewTicker(1, function() UpdateHearth(); UpdatePing() end)
         Print("loaded. Type |cffffff00/tony|r for settings.")
     elseif event == "SPELLS_CHANGED" then
         BuildAspectNames()

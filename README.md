@@ -24,6 +24,7 @@ Type `/tony` in game for settings.
   - **Professions:** one stacked field. Hover it to drop down the list, and click a profession to open its window.
   - **Durability:** overall and the most damaged item.
   - **Todo:** item count.
+  - **Ping:** home (local) and world latency in ms, with a signal-bar icon.
   - **Hearthstone:** cooldown. Click uses it.
   - **Right-click:** right-click anywhere on the bar for settings.
 - **XP bar:** thin bar under the data bar showing XP, rested XP, completed-quest XP and 20 ticks.
