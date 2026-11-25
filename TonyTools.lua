@@ -24,6 +24,7 @@ local defaults = {
     bar              = true,   -- data bar along the top of the screen
     barGuild         = true,
     barBags          = true,
+    barAmmo          = true,   -- ammo count (hunters with a ranged weapon)
     barQuests        = true,
     barDurability    = true,
     barTodo          = true,
@@ -1553,6 +1554,64 @@ end
 Wire(fTodo)
 
 -- Ping: home (local) and world latency, with a little three-bar signal icon
+-- Ammo (hunters): count of the equipped ammo, coloured against the low-ammo warning threshold
+local fAmmo, UpdateAmmo
+do
+    local DEFAULT_ICON = "Interface\\Icons\\INV_Ammo_Arrow_02"
+    fAmmo = NewField("ammo", DEFAULT_ICON)
+    SkinIcon(fAmmo.ib, barMasque)
+
+    -- nil when the field shouldn't show (not a hunter, or no ranged weapon)
+    local function AmmoState()
+        if playerClass ~= "HUNTER" or not GetInventoryItemID("player", RANGED_SLOT) then return nil end
+        if not GetInventoryItemID("player", AMMO_SLOT) then return "none" end
+        return GetInventoryItemCount("player", AMMO_SLOT) or 0
+    end
+    fAmmo.wanted = function() return AmmoState() ~= nil end
+
+    fAmmo.update = function(self)
+        local n = AmmoState()
+        self.ib.icon:SetTexture(GetInventoryItemTexture("player", AMMO_SLOT) or DEFAULT_ICON)
+        if n == nil then return "" end
+        if n == "none" then return C("ff2020", "No ammo") end
+        local th = db.ammoThreshold or 200
+        local col = n <= th / 2 and "ff2020" or n <= th and "ffa020" or "ffffff"
+        return C(col, n)
+    end
+    fAmmo.click = function()
+        if ToggleAllBags then ToggleAllBags() elseif OpenAllBags then OpenAllBags() end
+    end
+    fAmmo.tip = function(self, tt)
+        local n = AmmoState()
+        if n ~= "none" and n ~= nil and tt.SetInventoryItem then
+            tt:SetInventoryItem("player", AMMO_SLOT)
+            tt:AddLine(" ")
+        else
+            tt:AddLine("Ammo", 0.67, 0.83, 0.45)
+        end
+        if n == "none" then
+            tt:AddLine("No ammo equipped", 1, 0.13, 0.13)
+        elseif n then
+            tt:AddDoubleLine("In your bags", n, 1, 1, 1, 1, 1, 1)
+        end
+        tt:AddDoubleLine("Warning at", db.ammoThreshold or 200, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
+        Hint(tt, "Click: open bags   Right-click: TonyTools settings")
+    end
+    Wire(fAmmo)
+
+    -- ammo goes down with every shot: check each second, re-fit the bar when the field
+    -- appears/disappears or its text changes width
+    UpdateAmmo = function()
+        if not db or not db.bar or not db.barAmmo then return end
+        local want = fAmmo.wanted()
+        if want ~= (fAmmo:IsShown() and true or false) then RefreshBar() return end
+        if not want then return end
+        local before = fAmmo.text:GetStringWidth()
+        fAmmo.text:SetText(fAmmo.update(fAmmo))
+        if math.abs(fAmmo.text:GetStringWidth() - before) >= 1 then RefreshBar() end
+    end
+end
+
 local fPing, UpdatePing
 do
     local function PingColour(ms)
@@ -1733,6 +1792,7 @@ RefreshBar = function()
     end
     Add(fGuild, db.barGuild)
     Add(fBags, db.barBags)
+    Add(fAmmo, db.barAmmo and fAmmo.wanted())
     Add(fQuests, db.barQuests)
     Add(fProfs, db.profs)
     Add(fDur, db.barDurability and GetDurability() ~= nil)
@@ -1743,7 +1803,7 @@ RefreshBar = function()
 
     if InCombatLockdown() then return end -- the layout catches up when combat ends
 
-    for _, f in ipairs({ fGuild, fBags, fQuests, fProfs, fDur, fTodo, fPing }) do
+    for _, f in ipairs({ fGuild, fBags, fAmmo, fQuests, fProfs, fDur, fTodo, fPing }) do
         if not f.want then f:Hide() end
     end
     if not fProfs.want then flyout:Hide() end
@@ -2014,6 +2074,7 @@ Header("Data bar (top of screen)")
 Check("bar", "Show the data bar")
 Check("barGuild", "Guild members online", 24)
 Check("barBags", "Free bag slots", 24)
+Check("barAmmo", "Ammo count (hunters)", 24)
 Check("barQuests", "Quest count", 24)
 Check("profs", "Professions (hover to list them)", 24)
 Check("barDurability", "Durability", 24)
@@ -2046,7 +2107,7 @@ local function RefreshPanel()
     if db.aspect then checks.aspectCombatOnly:Enable() else checks.aspectCombatOnly:Disable() end
     if db.aspectIcon then checks.cheetahFlash:Enable() else checks.cheetahFlash:Disable() end
     if db.wellFed then checks.wellFedCombatOnly:Enable() else checks.wellFedCombatOnly:Disable() end
-    for _, k in ipairs({ "barGuild", "barBags", "barQuests", "profs", "barDurability", "barTodo",
+    for _, k in ipairs({ "barGuild", "barBags", "barAmmo", "barQuests", "profs", "barDurability", "barTodo",
                          "barPing", "barHearth", "xpBar", "barPush" }) do
         if db.bar then checks[k]:Enable() else checks[k]:Disable() end
     end
@@ -2179,7 +2240,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         RequestRoster(true)
         C_Timer.After(5, function() RequestRoster(true); pcall(ScanQuests); ApplyBar() end)
         C_Timer.NewTicker(60, function() RequestRoster(true) end)
-        C_Timer.NewTicker(1, function() UpdateHearth(); UpdatePing() end)
+        C_Timer.NewTicker(1, function() UpdateHearth(); UpdatePing(); UpdateAmmo() end)
         Print("loaded. Type |cffffff00/tony|r for settings.")
     elseif event == "SPELLS_CHANGED" then
         BuildAspectNames()
