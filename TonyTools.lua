@@ -736,12 +736,24 @@ end
 
 local AMMO_SLOT, RANGED_SLOT = 0, 18
 
+-- Total of the equipped ammo across all bags and the quiver. The ammo slot's own count can
+-- come up short on some clients, so take the larger of it and the item count for that ammo.
+local function AmmoCount()
+    local id = GetInventoryItemID("player", AMMO_SLOT)
+    if not id then return 0 end
+    local slot = GetInventoryItemCount("player", AMMO_SLOT) or 0
+    local items = 0
+    if C_Item and C_Item.GetItemCount then items = C_Item.GetItemCount(id) or 0
+    elseif GetItemCount then items = GetItemCount(id) or 0 end
+    return math.max(slot, items)
+end
+
 local function AmmoWarning()
     if not GetInventoryItemID("player", RANGED_SLOT) then return nil end
     if not GetInventoryItemID("player", AMMO_SLOT) then
         return "|cffff2020NO AMMO EQUIPPED|r"
     end
-    local count = GetInventoryItemCount("player", AMMO_SLOT) or 0
+    local count = AmmoCount()
     if count <= db.ammoThreshold then
         local colour = count <= db.ammoThreshold / 2 and "ff2020" or "ffa020"
         return ("|cff%sLOW AMMO: %d left|r"):format(colour, count)
@@ -1565,9 +1577,48 @@ do
     local function AmmoState()
         if playerClass ~= "HUNTER" or not GetInventoryItemID("player", RANGED_SLOT) then return nil end
         if not GetInventoryItemID("player", AMMO_SLOT) then return "none" end
-        return GetInventoryItemCount("player", AMMO_SLOT) or 0
+        return AmmoCount()
     end
     fAmmo.wanted = function() return AmmoState() ~= nil end
+
+    -- every ammo type in the bags (item class 6 = projectile), by item ID
+    local stock = {} -- { [itemID] = { count, name } }
+    local function ItemClass(id)
+        local fn = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+        if not fn then return nil end
+        return select(6, fn(id))
+    end
+    local function ScanAmmo()
+        wipe(stock)
+        local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+        if not numSlots then return end
+        for bag = 0, 4 do
+            for slot = 1, numSlots(bag) or 0 do
+                local id, count
+                if C_Container and C_Container.GetContainerItemInfo then
+                    local info = C_Container.GetContainerItemInfo(bag, slot)
+                    if info then id, count = info.itemID, info.stackCount end
+                elseif GetContainerItemInfo then
+                    local _, c, _, _, _, _, _, _, _, itemID = GetContainerItemInfo(bag, slot)
+                    id, count = itemID, c
+                end
+                if id and ItemClass(id) == 6 then
+                    local e = stock[id] or { count = 0 }
+                    e.count = e.count + (count or 0)
+                    stock[id] = e
+                end
+            end
+        end
+    end
+    fAmmo.scan = function() pcall(ScanAmmo) end
+
+    -- ammo in the bags other than the equipped kind
+    local function OtherAmmo()
+        local equipped = GetInventoryItemID("player", AMMO_SLOT)
+        local n = 0
+        for id, e in pairs(stock) do if id ~= equipped then n = n + e.count end end
+        return n
+    end
 
     fAmmo.update = function(self)
         local n = AmmoState()
@@ -1576,7 +1627,8 @@ do
         if n == "none" then return C("ff2020", "No ammo") end
         local th = db.ammoThreshold or 200
         local col = n <= th / 2 and "ff2020" or n <= th and "ffa020" or "ffffff"
-        return C(col, n)
+        local other = OtherAmmo()
+        return C(col, n) .. (other > 0 and C("9d9d9d", " +" .. other) or "")
     end
     fAmmo.click = function()
         if ToggleAllBags then ToggleAllBags() elseif OpenAllBags then OpenAllBags() end
@@ -1592,7 +1644,18 @@ do
         if n == "none" then
             tt:AddLine("No ammo equipped", 1, 0.13, 0.13)
         elseif n then
-            tt:AddDoubleLine("In your bags", n, 1, 1, 1, 1, 1, 1)
+            tt:AddDoubleLine("Equipped ammo, all bags", n, 1, 1, 1, 1, 1, 1)
+        end
+        ScanAmmo()
+        local equipped = GetInventoryItemID("player", AMMO_SLOT)
+        local any = false
+        for id, e in pairs(stock) do
+            if id ~= equipped then
+                if not any then tt:AddLine(" "); tt:AddLine("Other ammo in your bags", 0.67, 0.83, 0.45); any = true end
+                local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
+                    or (GetItemInfo and GetItemInfo(id)) or ("item " .. id)
+                tt:AddDoubleLine("  " .. name, e.count, 1, 1, 1, 0.8, 0.8, 0.8)
+            end
         end
         tt:AddDoubleLine("Warning at", db.ammoThreshold or 200, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
         Hint(tt, "Click: open bags   Right-click: TonyTools settings")
@@ -2157,6 +2220,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         return
     elseif event == "GUILD_ROSTER_UPDATE" or event == "PLAYER_GUILD_UPDATE"
         or event == "BAG_UPDATE_DELAYED" then
+        if event == "BAG_UPDATE_DELAYED" then fAmmo.scan() end
         RefreshBar()
         return
     elseif event == "BAG_UPDATE_COOLDOWN" then
@@ -2236,6 +2300,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
             pcall(self.RegisterEvent, self, e) -- skip any this client doesn't have
         end
         pcall(ScanQuests)
+        fAmmo.scan()
         ApplyBar()
         RequestRoster(true)
         C_Timer.After(5, function() RequestRoster(true); pcall(ScanQuests); ApplyBar() end)

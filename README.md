@@ -20,7 +20,7 @@ Type `/tony` in game for settings.
 - **Data bar:** centred at the top of the screen; it sizes itself to fit its fields.
   - **Guild:** members online. Click opens the guild window.
   - **Bags:** free bag slots. Click opens bags.
-  - **Ammo (hunters):** ammo left, orange or red as it nears your low-ammo threshold.
+  - **Ammo (hunters):** total of your equipped ammo across all bags (orange/red near your low-ammo threshold), plus `+N` for other ammo you carry.
   - **Quests:** quest count out of the cap, plus how many are complete and the gold they'll pay.
   - **Professions:** one stacked field. Hover it to drop down the list, and click a profession to open its window.
   - **Durability:** overall and the most damaged item.
