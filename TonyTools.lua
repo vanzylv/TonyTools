@@ -19,6 +19,7 @@ local defaults = {
     fishing          = true,   -- warn when a fishing pole is equipped in combat
     wellFed          = true,   -- warn when the Well Fed buff is missing
     wellFedCombatOnly = false, -- only show the Well Fed warning in combat
+    wellRested       = true,   -- warn when the sleeping bag's Well Rested buff is missing
     sound            = true,   -- play a sound when a warning appears
     profs            = true,   -- show professions on the data bar
     bar              = true,   -- data bar along the top of the screen
@@ -84,7 +85,7 @@ end
 -- Warning display
 ------------------------------------------------------------
 local warn = CreateFrame("Frame", "TonyToolsWarningFrame", UIParent)
-warn:SetSize(400, 106)
+warn:SetSize(400, 126)
 warn:SetPoint("CENTER", UIParent, "CENTER", 0, 180)
 warn:SetMovable(true)
 warn:SetClampedToScreen(true)
@@ -109,6 +110,8 @@ local line3 = warn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 line3:SetPoint("TOP", line2, "BOTTOM", 0, -2)
 local line4 = warn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 line4:SetPoint("TOP", line3, "BOTTOM", 0, -2)
+local line5 = warn:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+line5:SetPoint("TOP", line4, "BOTTOM", 0, -2)
 
 local pulse = 0
 warn:SetScript("OnUpdate", function(self, elapsed)
@@ -728,6 +731,57 @@ local function FedState()
     if ok then return res end
 end
 
+-- Well Rested check (any class): the XP buff from the Cozy Sleeping Bag (1% per stack, up to 3).
+-- Guides spell it "Well Rested" and "Well-Rested", so compare letters only. A timed buff only,
+-- so a permanent aura with the same name (e.g. the Legacy perk) never counts.
+local SLEEPING_BAG = "cozy sleeping bag"
+local function IsWellRestedName(n)
+    return n and n:lower():gsub("[^a-z]", "") == "wellrested"
+end
+
+-- Returns the stack count (0 when the buff is missing); nil if buffs can't be read
+local function RestedStacks()
+    local ok, res = pcall(function()
+        for i = 1, 40 do
+            local name, count, duration
+            if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
+                local a = C_UnitAuras.GetBuffDataByIndex("player", i)
+                if a then name, count, duration = a.name, a.applications, a.duration end
+            elseif UnitBuff then
+                local _
+                name, _, count, _, duration = UnitBuff("player", i)
+            end
+            if not name then break end
+            if IsWellRestedName(name) and (duration == nil or duration > 0) then
+                return math.max(count or 1, 1)
+            end
+        end
+        return 0
+    end)
+    if ok then return res end
+end
+
+-- Only nag characters that actually carry the sleeping bag. Rescanned when the bags change.
+local hasSleepingBag, bagScanned = false, false
+local function CarriesSleepingBag()
+    if bagScanned then return hasSleepingBag end
+    bagScanned, hasSleepingBag = true, false
+    local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+    local getLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+    if not numSlots or not getLink then return false end
+    for b = 0, 4 do
+        for s = 1, (numSlots(b) or 0) do
+            local link = getLink(b, s)
+            local name = link and link:match("%[(.-)%]")
+            if name and name:lower() == SLEEPING_BAG then
+                hasSleepingBag = true
+                return true
+            end
+        end
+    end
+    return false
+end
+
 local function ShouldSuppress()
     return UnitIsDeadOrGhost("player") or UnitOnTaxi("player")
         or (IsMounted and IsMounted())
@@ -794,6 +848,7 @@ Update = function()
         line2:SetText("Drag me, then lock in /tony")
         line3:SetText("")
         line4:SetText("")
+        line5:SetText("")
         warn:Show()
         return
     end
@@ -809,6 +864,12 @@ Update = function()
         and (not db.wellFedCombatOnly or UnitAffectingCombat("player"))
         and FedState() == "hungry" then
         msgs[#msgs + 1] = "|cffffa020NOT WELL FED|r"
+    end
+    -- any class: sleeping bag XP buff missing (only if you carry the bag and aren't max level)
+    if db.wellRested and not ShouldSuppress() and not UnitAffectingCombat("player")
+        and UnitLevel("player") < ((GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60)
+        and CarriesSleepingBag() and RestedStacks() == 0 then
+        msgs[#msgs + 1] = "|cff60b0ffNOT WELL RESTED|r |cffc0c0c0(sleeping bag)|r"
     end
     if playerClass == "HUNTER" and not ShouldSuppress() then
         if db.aspect and KnowsAnAspect() and not ActiveAspect()
@@ -830,6 +891,7 @@ Update = function()
         line2:SetText(msgs[2] or "")
         line3:SetText(msgs[3] or "")
         line4:SetText(msgs[4] or "")
+        line5:SetText(msgs[5] or "")
         warn:Show()
         if not wasShowing and db.sound then
             PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master")
@@ -2041,7 +2103,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(620, 520)
+panel:SetSize(620, 548)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -2129,6 +2191,7 @@ Check("sound", "Play sounds for warnings and training")
 Check("fishing", "Warn if fishing pole equipped in combat")
 Check("wellFed", "Warn when not Well Fed")
 Check("wellFedCombatOnly", "Only in combat", 24)
+Check("wellRested", "Warn when not Well Rested (sleeping bag)")
 Check("minimap", "Show minimap button (todo list)")
 
 -- right column
@@ -2220,7 +2283,12 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         return
     elseif event == "GUILD_ROSTER_UPDATE" or event == "PLAYER_GUILD_UPDATE"
         or event == "BAG_UPDATE_DELAYED" then
-        if event == "BAG_UPDATE_DELAYED" then fAmmo.scan() end
+        if event == "BAG_UPDATE_DELAYED" then
+            fAmmo.scan()
+            bagScanned = false -- look for the sleeping bag again
+            RefreshBar(); Update()
+            return
+        end
         RefreshBar()
         return
     elseif event == "BAG_UPDATE_COOLDOWN" then
@@ -2388,6 +2456,12 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "fed" then
         db.wellFed = not db.wellFed
         Print("Well Fed warning " .. (db.wellFed and "on" or "off"))
+    elseif cmd == "rested" then
+        db.wellRested = not db.wellRested
+        bagScanned = false
+        Print(("Well Rested warning %s (sleeping bag %s, buff stacks %s)"):format(
+            db.wellRested and "on" or "off", CarriesSleepingBag() and "found" or "not in bags",
+            tostring(RestedStacks())))
     elseif cmd == "fishing" then
         db.fishing = not db.fishing
         Print("fishing pole warning " .. (db.fishing and "on" or "off"))
@@ -2428,7 +2502,7 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "lock" then
         db.locked = true; ApplyLock()
     else
-        Print("/tony opens settings. Also: aspect | combat | ammo [number] | pet | fed | bar | xp | blizzxp | aspecticon [size] | cheetah | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+        Print("/tony opens settings. Also: aspect | combat | ammo [number] | pet | fed | rested | bar | xp | blizzxp | aspecticon [size] | cheetah | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end

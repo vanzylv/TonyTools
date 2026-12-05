@@ -15,7 +15,7 @@ Type `/tony` in game for settings.
 ## Features
 
 - **Hunter warnings:** no aspect, low ammo, no pet or dead pet.
-- **Any class:** fishing pole equipped in combat, not Well Fed.
+- **Any class:** fishing pole equipped in combat, not Well Fed, not Well Rested (the Cozy Sleeping Bag's XP buff; only shown out of combat, below max level, when the bag is in your bags).
 - **Aspect icon:** movable and lockable. Flashes red in combat with Aspect of the Cheetah or Pack.
 - **Data bar:** centred at the top of the screen; it sizes itself to fit its fields.
   - **Guild:** members online. Click opens the guild window.
@@ -41,6 +41,7 @@ Type `/tony` in game for settings.
 /tony blizzxp         hide Blizzard's XP bar (showing it again needs /reload)
 /tony todo [text]     open the todo list, or add an item
 /tony fed             toggle the Well Fed warning
+/tony rested          toggle the Well Rested (sleeping bag) warning
 /tony cheetah         toggle the Cheetah/Pack combat flash
 /tony aspecticon [n]  toggle the aspect icon, or set its size
 /tony buffs           list your buffs (debugging)
