@@ -2,7 +2,7 @@
 ## Title: TonyTools
 ## Notes: Vickus's personal toolkit. Hunter: aspect, ammo and pet warnings; aspect icon; fishing pole in combat; Well Fed and Well Rested (sleeping bag) warnings; data bar with XP bar (Masque skinnable); todo list (minimap button). /tony for settings.
 ## Author: Vickus
-## Version: 0.9.14
+## Version: 0.9.15
 ## OptionalDeps: Masque
 ## SavedVariables: TonyToolsDB
 

@@ -15,7 +15,7 @@ Type `/tony` in game for settings.
 ## Features
 
 - **Hunter warnings:** no aspect, low ammo, no pet or dead pet.
-- **Any class:** fishing pole equipped in combat, not Well Fed, not Well Rested (the Cozy Sleeping Bag's XP buff; only shown out of combat, below max level, when the bag is in your bags).
+- **Any class:** fishing pole equipped in combat, not Well Fed, not Well Rested or under 3 stacks (the Cozy Sleeping Bag's XP buff, shown as e.g. "WELL RESTED 1/3"; only shown out of combat, below max level, when the bag is in your bags).
 - **Aspect icon:** movable and lockable. Flashes red in combat with Aspect of the Cheetah or Pack.
 - **Data bar:** centred at the top of the screen; it sizes itself to fit its fields.
   - **Guild:** members online. Click opens the guild window.

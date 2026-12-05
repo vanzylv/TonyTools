@@ -865,11 +865,17 @@ Update = function()
         and FedState() == "hungry" then
         msgs[#msgs + 1] = "|cffffa020NOT WELL FED|r"
     end
-    -- any class: sleeping bag XP buff missing (only if you carry the bag and aren't max level)
+    -- any class: sleeping bag XP buff missing or under 3 stacks (only if you carry the bag
+    -- and aren't max level)
     if db.wellRested and not ShouldSuppress() and not UnitAffectingCombat("player")
         and UnitLevel("player") < ((GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60)
-        and CarriesSleepingBag() and RestedStacks() == 0 then
-        msgs[#msgs + 1] = "|cff60b0ffNOT WELL RESTED|r |cffc0c0c0(sleeping bag)|r"
+        and CarriesSleepingBag() then
+        local stacks = RestedStacks()
+        if stacks == 0 then
+            msgs[#msgs + 1] = "|cff60b0ffNOT WELL RESTED|r |cffc0c0c0(sleeping bag)|r"
+        elseif stacks and stacks < 3 then
+            msgs[#msgs + 1] = ("|cff60b0ffWELL RESTED %d/3|r"):format(stacks)
+        end
     end
     if playerClass == "HUNTER" and not ShouldSuppress() then
         if db.aspect and KnowsAnAspect() and not ActiveAspect()
