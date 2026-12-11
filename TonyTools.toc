@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: TonyTools
-## Notes: Vickus's personal toolkit, saved per character. Hunters only: aspect, ammo and pet warnings; aspect icon. Every class: fishing pole in combat; Well Fed and Well Rested (sleeping bag) warnings; data bar with gold and XP bar (reputation at max level) (Masque skinnable); todo list (minimap button). /tony for settings.
+## Notes: Vickus's personal toolkit, saved per character. Hunters only: aspect, ammo and pet warnings; aspect icon. Every class: fishing pole in combat; Well Fed and Well Rested (sleeping bag) warnings; data bar with gold and XP bar (reputation at max level) (Masque skinnable); todo list (minimap button). Scalable for smaller screens. /tony for settings.
 ## Author: Vickus
-## Version: 0.11.0
+## Version: 0.12.0
 ## OptionalDeps: Masque
 ## SavedVariables: TonyToolsDB
 ## SavedVariablesPerCharacter: TonyToolsCharDB

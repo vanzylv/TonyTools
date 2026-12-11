@@ -5,6 +5,7 @@
 -- (reputation bar at max level)
 -- Any class: fishing pole equipped in combat, Well Fed, Well Rested
 -- Settings, todo list and frame positions are saved per character (TonyToolsCharDB)
+-- Scale setting for smaller screens; the bar also shrinks itself to fit the screen width
 -- /tony opens the settings window
 
 local ADDON = ...
@@ -25,6 +26,7 @@ local defaults = {
     barTodo          = true,
     barPing          = true,   -- home (local) and world latency
     barHearth        = true,
+    scale            = 1,      -- size of the bar, warnings, aspect icon and todo list (0.5 to 1.5)
     xpBar            = true,   -- thin XP bar under the data bar (off hides it completely)
     repAtMax         = true,   -- at max level the thin bar shows your watched reputation instead
     barPush          = true,   -- move the buffs down so the bar doesn't cover them
@@ -2079,6 +2081,7 @@ xp:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- and centred. The Hearthstone is secure, so the layout only moves out of combat;
 -- in combat the text keeps updating and the layout catches up afterwards.
 local laidOut = false
+local MakeRoom -- defined below; RefreshBar calls it when the bar's scale changes
 RefreshBar = function()
     if not db or not db.bar then return end
     local order = {}
@@ -2122,6 +2125,17 @@ RefreshBar = function()
     total = math.max(total, 40) + 2 * PAD -- room for the sloped ends
     bar:SetWidth(total)
 
+    -- Scale: the setting, made smaller still if the bar would be wider than the screen.
+    -- The Hearthstone and profession list sit on UIParent but use the bar's scale, so the
+    -- offsets below line up with the bar.
+    local scale = db.scale or 1
+    local screenW = UIParent:GetWidth() or 0
+    if screenW > 0 and total * scale > screenW - 8 then scale = (screenW - 8) / total end
+    local scaleChanged = math.abs(scale - (bar:GetScale() or 1)) > 0.001
+    if scaleChanged then
+        bar:SetScale(scale); fHearth:SetScale(scale); flyout:SetScale(scale)
+    end
+
     local x = PAD
     for _, f in ipairs(order) do
         f:ClearAllPoints()
@@ -2141,6 +2155,7 @@ RefreshBar = function()
     fHearth:SetPoint("LEFT", UIParent, "TOP", -total / 2 + x, -BAR_H / 2)
     if hearth then fHearth:Show() else fHearth:Hide() end
     laidOut = true
+    if scaleChanged then MakeRoom() end -- the bar's height on screen changed
 end
 
 -- Nudge frames anchored to the top of the screen down so the bar doesn't cover them
@@ -2149,7 +2164,8 @@ local function RoomFor(frame, on)
     if not frame or not frame.GetPoint then return end
     local p, rel, rp, x, y = frame:GetPoint(1)
     if not p then return end
-    local room = BAR_H + (StripMode() and XP_H or 0)
+    -- the bar's height, converted into the frame's own scale
+    local room = (BAR_H + (StripMode() and XP_H or 0)) * bar:GetEffectiveScale() / frame:GetEffectiveScale()
     if on then
         if (rel == nil or rel == UIParent) and p:find("TOP") then
             local base = shifted[frame]
@@ -2167,7 +2183,7 @@ local function RoomFor(frame, on)
 end
 
 -- The bar sits centred, so the minimap is clear; your buffs (top right) can run under it
-local function MakeRoom()
+MakeRoom = function()
     if InCombatLockdown() then return end
     pcall(RoomFor, BuffFrame, db.bar and db.barPush)
 end
@@ -2195,10 +2211,19 @@ local function ApplyBlizzXP()
     blizzXPHidden = true
 end
 
+-- Scale for the frames that aren't part of the bar (the bar is scaled in RefreshBar)
+local function ApplyScale()
+    local scale = db.scale or 1
+    warn:SetScale(scale)
+    todo:SetScale(scale)
+    if Hunter then Hunter.aspectFrame:SetScale(scale) end
+end
+
 -- Showing/hiding the bar touches the secure Hearthstone button, so it waits for combat to end
 local barPending = false
 local function ApplyBar()
     if not db then return end
+    ApplyScale()
     if InCombatLockdown() then barPending = true return end
     barPending = false
     if db.bar then
@@ -2281,7 +2306,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(620, 576)
+panel:SetSize(620, 610)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -2375,6 +2400,54 @@ Check("wellFedCombatOnly", "Only in combat", 24)
 Check("wellRested", "Warn when not Well Rested (sleeping bag)")
 Check("minimap", "Show minimap button (todo list)")
 
+-- Scale slider: 50% to 150% in steps of 5. Mouse wheel works too.
+local scaleLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+scaleLabel:SetPoint("TOPLEFT", 20, y - 8)
+local scaleSlider = CreateFrame("Slider", "TonyToolsScaleSlider", panel)
+scaleSlider:SetOrientation("HORIZONTAL")
+scaleSlider:SetSize(180, 16)
+scaleSlider:SetPoint("LEFT", scaleLabel, "LEFT", 90, 0)
+scaleSlider:SetMinMaxValues(0.5, 1.5)
+scaleSlider:SetValueStep(0.05)
+if scaleSlider.SetObeyStepOnDrag then scaleSlider:SetObeyStepOnDrag(true) end
+scaleSlider:SetHitRectInsets(0, 0, -6, -6)
+local track = scaleSlider:CreateTexture(nil, "BACKGROUND")
+track:SetPoint("LEFT", 6, 0); track:SetPoint("RIGHT", -6, 0); track:SetHeight(4)
+track:SetColorTexture(0, 0, 0, 0.8)
+local trackLine = scaleSlider:CreateTexture(nil, "BORDER")
+trackLine:SetPoint("LEFT", 6, -2); trackLine:SetPoint("RIGHT", -6, -2); trackLine:SetHeight(1)
+trackLine:SetColorTexture(0.67, 0.83, 0.45, 0.5)
+scaleSlider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+local thumb = scaleSlider:GetThumbTexture()
+if thumb then thumb:SetSize(32, 32) end
+local scaleValue = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+scaleValue:SetPoint("LEFT", scaleSlider, "RIGHT", 8, 0)
+scaleLabel:SetText("Scale")
+local scaleNote = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+scaleNote:SetPoint("TOPLEFT", scaleLabel, "BOTTOMLEFT", 0, -8)
+scaleNote:SetWidth(280)
+scaleNote:SetJustifyH("LEFT")
+scaleNote:SetText("Bar, warnings, aspect icon and todo list. The bar also shrinks to fit narrow screens.")
+
+local settingSlider = false -- true while RefreshPanel moves the slider, so it doesn't save
+local function SetScaleSetting(v)
+    v = math.floor(v * 20 + 0.5) / 20 -- nearest 5%
+    v = math.max(0.5, math.min(1.5, v))
+    scaleValue:SetText(("%d%%"):format(v * 100 + 0.5))
+    if math.abs(v - (db.scale or 1)) < 0.001 then return end
+    db.scale = v
+    ApplyBar()
+end
+scaleSlider:SetScript("OnValueChanged", function(self, v)
+    if settingSlider then return end
+    SetScaleSetting(v)
+end)
+scaleSlider:EnableMouseWheel(true)
+scaleSlider:SetScript("OnMouseWheel", function(self, delta)
+    self:SetValue((db.scale or 1) + delta * 0.05)
+end)
+y = y - 56
+
 -- right column
 colX, y = 310, -36
 Header("Data bar (top of screen)")
@@ -2429,6 +2502,10 @@ local function RefreshPanel()
     end
     if db.bar and db.xpBar then checks.repAtMax:Enable() else checks.repAtMax:Disable() end
     lockBtn:SetText(db.locked and "Move displays" or "Lock displays")
+    settingSlider = true
+    scaleSlider:SetValue(db.scale or 1)
+    settingSlider = false
+    scaleValue:SetText(("%d%%"):format((db.scale or 1) * 100 + 0.5))
 end
 
 for key, cb in pairs(checks) do
@@ -2673,6 +2750,15 @@ SlashCmdList.TONYTOOLS = function(input)
         db.xpBar = not db.xpBar
         ApplyBar()
         Print("XP bar " .. (db.xpBar and "on" or "off"))
+    elseif cmd == "scale" then
+        local n = tonumber(arg)
+        if n then
+            if n > 3 then n = n / 100 end -- "/tony scale 80" means 80%
+            db.scale = math.max(0.5, math.min(1.5, math.floor(n * 20 + 0.5) / 20))
+            ApplyBar()
+            if panel:IsShown() then RefreshPanel() end
+        end
+        Print(("scale %d%% (50 to 150, e.g. /tony scale 80)"):format((db.scale or 1) * 100 + 0.5))
     elseif cmd == "rep" then
         db.repAtMax = not db.repAtMax
         ApplyBar()
@@ -2727,7 +2813,7 @@ SlashCmdList.TONYTOOLS = function(input)
         db.locked = true; ApplyLock()
     else
         Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | aspecticon [size] | cheetah | " or "")
-            .. "fed | rested | bar | xp | rep | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+            .. "fed | rested | bar | xp | rep | scale [%] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end
