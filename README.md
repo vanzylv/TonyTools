@@ -4,13 +4,19 @@ Vickus's personal World of Warcraft addon for WoW Forever (interface 16001).
 
 ## Install
 
-Copy this folder to:
+1. Download `TonyTools-x.y.z.zip` from the latest release:
+   https://github.com/vanzylv/TonyTools/releases/latest
+2. Unzip it into your AddOns folder, so you end up with `Interface\AddOns\TonyTools\TonyTools.toc`.
+   For WoW Forever that's usually:
 
 ```
-C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\TonyTools
+C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\
 ```
 
-Type `/tony` in game for settings.
+3. Restart the game (or `/reload` if you're updating). Type `/tony` in game for settings.
+
+Settings are saved per character. Hunter features (aspect, ammo and pet warnings, aspect icon,
+ammo on the bar) only load on hunters.
 
 ## Features
 
