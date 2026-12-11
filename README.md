@@ -14,14 +14,16 @@ Type `/tony` in game for settings.
 
 ## Features
 
-- **Hunter warnings:** no aspect, low ammo, no pet or dead pet.
+- **Per character:** settings, the todo list and frame positions are saved separately for each character.
+- **Hunter module (hunters only):** warnings for no aspect, low ammo, no pet or dead pet; the aspect icon; the ammo field on the bar. None of it is built on other classes, and its settings and commands are hidden there.
 - **Any class:** fishing pole equipped in combat, not Well Fed, not Well Rested or under 3 stacks (the Cozy Sleeping Bag's XP buff, shown as e.g. "WELL RESTED 1/3"; only shown out of combat, below max level, when the bag is in your bags).
-- **Aspect icon:** movable and lockable. Flashes red in combat with Aspect of the Cheetah or Pack.
+- **Aspect icon (hunters):** movable and lockable. Flashes red in combat with Aspect of the Cheetah or Pack.
 - **Data bar:** centred at the top of the screen; it sizes itself to fit its fields.
   - **Guild:** members online. Click opens the guild window.
   - **Bags:** free bag slots. Click opens bags.
+  - **Gold:** money carried. The tooltip shows the exact amount and the change this session.
   - **Ammo (hunters):** total of your equipped ammo across all bags (orange/red near your low-ammo threshold), plus `+N` for other ammo you carry.
-  - **Quests:** quest count out of the cap, plus how many are complete and the gold they'll pay.
+  - **Quests:** quest count out of the cap, plus how many are complete (the tooltip lists them with their XP).
   - **Professions:** one stacked field. Hover it to drop down the list, and click a profession to open its window.
   - **Durability:** overall and the most damaged item.
   - **Todo:** item count.
@@ -42,10 +44,16 @@ Type `/tony` in game for settings.
 /tony todo [text]     open the todo list, or add an item
 /tony fed             toggle the Well Fed warning
 /tony rested          toggle the Well Rested (sleeping bag) warning
-/tony cheetah         toggle the Cheetah/Pack combat flash
-/tony aspecticon [n]  toggle the aspect icon, or set its size
+/tony cheetah         toggle the Cheetah/Pack combat flash (hunters)
+/tony aspecticon [n]  toggle the aspect icon, or set its size (hunters)
 /tony buffs           list your buffs (debugging)
 /tony debug           profession/data bar diagnostics
 /tony resetpos        reset frame positions
 /tony lock | unlock
 ```
+
+## Saved settings
+
+Settings live in `TonyToolsCharDB` (per character). Up to 0.9.15 they were shared by the whole
+account in `TonyToolsDB`; the first hunter to log in after updating takes those over, and the old
+table is kept as a backup.

@@ -1,21 +1,14 @@
 -- TonyTools: Vickus's bespoke WoW Classic toolkit
--- Module 1: Hunter (aspect, low ammo and pet warnings; current aspect icon)
+-- Hunter module (aspect, low ammo and pet warnings; aspect icon; ammo on the bar): hunters only
 -- Todo list, toggled from the minimap button
--- Data bar along the top (guild, bags, quests, professions, durability, todo, hearth) + XP bar
--- Any class: fishing pole equipped in combat
+-- Data bar along the top (guild, bags, gold, quests, professions, durability, todo, hearth) + XP bar
+-- Any class: fishing pole equipped in combat, Well Fed, Well Rested
+-- Settings, todo list and frame positions are saved per character (TonyToolsCharDB)
 -- /tony opens the settings window
 
 local ADDON = ...
 
 local defaults = {
-    aspect           = true,   -- warn when no aspect is active
-    aspectCombatOnly = false,  -- only show the aspect warning in combat
-    ammo             = true,   -- warn when ammo is low
-    ammoThreshold    = 200,    -- warn at or below this many
-    pet              = true,   -- warn when no pet is out (or it's dead)
-    aspectIcon       = true,   -- show an icon of the current aspect
-    aspectIconSize   = 40,     -- aspect icon size in pixels
-    cheetahFlash     = true,   -- flash the aspect icon red in combat with Cheetah or Pack
     fishing          = true,   -- warn when a fishing pole is equipped in combat
     wellFed          = true,   -- warn when the Well Fed buff is missing
     wellFedCombatOnly = false, -- only show the Well Fed warning in combat
@@ -25,7 +18,7 @@ local defaults = {
     bar              = true,   -- data bar along the top of the screen
     barGuild         = true,
     barBags          = true,
-    barAmmo          = true,   -- ammo count (hunters with a ranged weapon)
+    barGold          = true,   -- money carried
     barQuests        = true,
     barDurability    = true,
     barTodo          = true,
@@ -39,11 +32,29 @@ local defaults = {
     locked           = true,
     point            = nil,    -- saved warning position
     profPoint        = nil,    -- saved profession display position
+}
+
+-- Hunter settings: only given to hunters
+local hunterDefaults = {
+    aspect           = true,   -- warn when no aspect is active
+    aspectCombatOnly = false,  -- only show the aspect warning in combat
+    ammo             = true,   -- warn when ammo is low
+    ammoThreshold    = 200,    -- warn at or below this many
+    pet              = true,   -- warn when no pet is out (or it's dead)
+    aspectIcon       = true,   -- show an icon of the current aspect
+    aspectIconSize   = 40,     -- aspect icon size in pixels
+    cheetahFlash     = true,   -- flash the aspect icon red in combat with Cheetah or Pack
+    barAmmo          = true,   -- ammo count on the data bar (with a ranged weapon)
     aspectPoint      = nil,    -- saved aspect icon position
 }
 
-local db
-local _, playerClass = UnitClass("player")
+local db -- this character's settings (TonyToolsCharDB)
+local playerClassName, playerClass = UnitClass("player")
+local isHunter = playerClass == "HUNTER"
+local Hunter = isHunter and {} or nil -- the hunter module; filled in further down, nil on other classes
+if isHunter then
+    for k, v in pairs(hunterDefaults) do defaults[k] = v end
+end
 local Update -- forward declaration
 
 ------------------------------------------------------------
@@ -304,86 +315,9 @@ local xpEdge = xp:CreateTexture(nil, "OVERLAY")
 xpEdge:SetPoint("BOTTOMLEFT", XP_H, 0); xpEdge:SetPoint("BOTTOMRIGHT", -XP_H, 0); xpEdge:SetHeight(1)
 xpEdge:SetColorTexture(0, 0, 0, 0.8)
 
-------------------------------------------------------------
--- Aspect icon (hunter): shows the aspect currently active
-------------------------------------------------------------
-local aspectFrame = CreateFrame("Button", "TonyToolsAspectIcon", UIParent)
-aspectFrame:SetSize(40, 40)
-aspectFrame:SetFrameStrata("MEDIUM")
-aspectFrame:SetMovable(true)
-aspectFrame:SetClampedToScreen(true)
-aspectFrame:RegisterForDrag("LeftButton")
-aspectFrame:SetScript("OnDragStart", aspectFrame.StartMoving)
-aspectFrame:SetScript("OnDragStop", function(self)
-    self:StopMovingOrSizing()
-    local p, _, rp, x, y = self:GetPoint()
-    db.aspectPoint = { p, rp, x, y }
-end)
-aspectFrame:Hide()
-
-local aspectBorder = aspectFrame:CreateTexture(nil, "BACKGROUND")
-aspectBorder:SetPoint("TOPLEFT", -2, 2)
-aspectBorder:SetPoint("BOTTOMRIGHT", 2, -2)
-aspectBorder:SetColorTexture(0, 0, 0, 0.9)
-
-local aspectTex = aspectFrame:CreateTexture(nil, "ARTWORK")
-aspectTex:SetAllPoints()
-aspectTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-
--- red flash overlay (Cheetah in combat)
-local aspectFlash = aspectFrame:CreateTexture(nil, "OVERLAY")
-aspectFlash:SetAllPoints()
-aspectFlash:SetColorTexture(1, 0, 0, 1)
-aspectFlash:SetBlendMode("ADD")
-aspectFlash:SetAlpha(0)
-
-local flashing, flashT, recheckT = false, 0, 0
-local UpdateAspectIcon -- defined with the hunter checks
-aspectFrame:SetScript("OnUpdate", function(self, elapsed)
-    -- re-check the aspect several times a second so the flash never sticks
-    recheckT = recheckT + elapsed
-    if recheckT >= 0.2 then
-        recheckT = 0
-        if db and UpdateAspectIcon then UpdateAspectIcon() end
-    end
-    if not flashing then return end
-    flashT = flashT + elapsed
-    local a = math.abs(math.sin(flashT * 5))
-    aspectFlash:SetAlpha(0.15 + 0.6 * a)
-    aspectBorder:SetColorTexture(0.4 + 0.6 * a, 0, 0, 1)
-end)
-
-local function SetFlashing(on)
-    if on == flashing then return end
-    flashing, flashT = on, 0
-    if not on then aspectFlash:SetAlpha(0) end
-end
-
-local aspectLabel = aspectFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-aspectLabel:SetPoint("TOP", aspectFrame, "BOTTOM", 0, -3)
-
-local aspectCurrent -- name of the active aspect, for the tooltip
-aspectFrame:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:AddLine("|cffabd473TonyTools|r aspect")
-    GameTooltip:AddLine(aspectCurrent or "No aspect active", 1, 1, 1)
-    GameTooltip:AddLine("Drag to move. Lock in /tony.", 0.8, 0.8, 0.8)
-    GameTooltip:Show()
-end)
-aspectFrame:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
--- Masque skin for the aspect icon (its own group, "TonyTools > Aspect Icon")
-local aspectMasque = Masque and Masque:Group("TonyTools", "Aspect Icon")
-if aspectMasque then
-    aspectFrame:SetNormalTexture("Interface\\Buttons\\UI-Quickslot2")
-    aspectMasque:AddButton(aspectFrame, { Icon = aspectTex, Normal = aspectFrame:GetNormalTexture() })
-    aspectBorder:SetAlpha(0) -- the skin draws the border
-end
-local aspectSkinSize
-
 local function ApplyLock()
     warn:EnableMouse(not db.locked)
-    aspectFrame:EnableMouse(not db.locked)
+    if Hunter then Hunter.aspectFrame:EnableMouse(not db.locked) end
     if db.locked then warnBg:Hide() else warnBg:Show() end
 end
 
@@ -394,6 +328,8 @@ local function RestorePosition()
     else
         warn:SetPoint("CENTER", UIParent, "CENTER", 0, 180)
     end
+    if not Hunter then return end
+    local aspectFrame = Hunter.aspectFrame
     aspectFrame:ClearAllPoints()
     if db.aspectPoint then
         aspectFrame:SetPoint(db.aspectPoint[1], UIParent, db.aspectPoint[2], db.aspectPoint[3], db.aspectPoint[4])
@@ -464,7 +400,7 @@ local function GetProfessions_TT()
     return {}
 end
 
--- Snapshot of what the game reports, saved to TonyToolsDB for troubleshooting
+-- Snapshot of what the game reports, saved to TonyToolsCharDB for troubleshooting
 local function DumpProfDebug()
     local d = { time = date and date("%H:%M:%S") or "", source = profSource, lines = {} }
     d.hasSkillLineInfo = GetSkillLineInfo ~= nil
@@ -559,161 +495,8 @@ UpdateProfsInner = function(levelOverride)
 end
 
 ------------------------------------------------------------
--- Hunter checks
+-- Checks for every class
 ------------------------------------------------------------
--- Rank 1 IDs; names cover every rank
-local ASPECT_IDS = {
-    13165, -- Hawk
-    13163, -- Monkey
-    5118,  -- Cheetah
-    13159, -- Pack
-    13161, -- Beast
-    20043, -- Wild
-}
-local aspectNames = {}
-
-local function BuildAspectNames()
-    for _, id in ipairs(ASPECT_IDS) do
-        local n = SpellName(id)
-        if n then aspectNames[n] = true end
-    end
-end
-
-local function KnowsAnAspect()
-    for _, id in ipairs(ASPECT_IDS) do
-        if IsPlayerSpell(id) then return true end
-    end
-    return false
-end
-
-local function HasAspect()
-    for i = 1, 40 do
-        local name = BuffName("player", i)
-        if not name then return false end
-        if aspectNames[name] then return true end
-    end
-    return false
-end
-
-local CHEETAH, PACK = 5118, 13159
-local cheetahName, packName
-
-local function SpellIcon(id)
-    if GetSpellTexture then return GetSpellTexture(id) end
-    if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(id) end
-end
-
--- Last aspect cast, from UNIT_SPELLCAST_SUCCEEDED (backup for buff reads)
-local lastCast -- { name, icon, t }
-
--- Diagnostic log saved to TonyToolsDB.aspectLog (read after /reload)
-local lastLogged
-local function AspectLog(msg)
-    if msg == lastLogged then return end
-    lastLogged = msg
-    db.aspectLog = db.aspectLog or {}
-    local log = db.aspectLog
-    log[#log + 1] = (date and date("%H:%M:%S") or "") .. string.format(" t=%.1f ", GetTime and GetTime() or 0) .. msg
-    while #log > 60 do table.remove(log, 1) end
-end
-
--- Scan buffs for an aspect. Returns name, icon, spellId, scanOk
-local function ScanAspect()
-    local ok, name, icon, spellId = pcall(function()
-        for i = 1, 40 do
-            local n, ic, id = BuffInfo("player", i)
-            if not n then return nil end
-            if aspectNames[n] or id == CHEETAH or id == PACK then return n, ic, id end
-        end
-    end)
-    if not ok then return nil, nil, nil, false, name end -- name holds the error
-    return name, icon, spellId, true
-end
-
--- Active aspect: buff scan, overridden by a fresh cast if the buffs haven't caught up
-local function ActiveAspect()
-    local name, icon, spellId, ok, err = ScanAspect()
-    local src = "buffs"
-    if not ok then
-        src = "cast (buff read failed: " .. tostring(err) .. ")"
-        if lastCast then name, icon, spellId = lastCast.name, lastCast.icon, nil else name = nil end
-    elseif lastCast and GetTime and GetTime() - lastCast.t < 2 and lastCast.name ~= name then
-        src = "cast (buffs said " .. tostring(name) .. ")"
-        name, icon, spellId = lastCast.name, lastCast.icon, nil
-    end
-    return name, icon, spellId, src
-end
-
-local function DangerName(name, spellId)
-    if spellId == CHEETAH or (name and name == cheetahName) then return "Cheetah" end
-    if spellId == PACK or (name and name == packName) then return "Pack" end
-end
-
-local NO_ASPECT_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
-
-local UpdateAspectIconInner
-local aspectErrReported = false
-UpdateAspectIcon = function()
-    local ok, err = pcall(UpdateAspectIconInner)
-    if not ok then
-        SetFlashing(false)
-        if db then AspectLog("ERROR " .. tostring(err)) end
-        if not aspectErrReported then
-            aspectErrReported = true
-            Print("|cffff2020aspect icon error:|r " .. tostring(err))
-        end
-    end
-end
-
-UpdateAspectIconInner = function()
-    if playerClass ~= "HUNTER" or not db.aspectIcon then SetFlashing(false); aspectFrame:Hide() return end
-    cheetahName = cheetahName or SpellName(CHEETAH)
-    packName = packName or SpellName(PACK)
-    local size = db.aspectIconSize or 40
-    if size ~= aspectSkinSize then
-        aspectSkinSize = size
-        aspectFrame:SetSize(size, size)
-        if aspectMasque then aspectMasque:ReSkin(aspectFrame) end
-    end
-    local name, icon, spellId, src = ActiveAspect()
-    aspectCurrent = name
-    local inCombat = UnitAffectingCombat("player") and true or false
-    if name then
-        aspectTex:SetTexture(icon or NO_ASPECT_ICON)
-        aspectTex:SetDesaturated(false)
-        aspectTex:SetVertexColor(1, 1, 1)
-        aspectBorder:SetColorTexture(0, 0, 0, 0.9)
-        local which = db.cheetahFlash and inCombat and DangerName(name, spellId)
-        SetFlashing(which and true or false)
-        AspectLog(("aspect=%s id=%s via %s combat=%s flash=%s"):format(
-            tostring(name), tostring(spellId), src, tostring(inCombat), tostring(which or false)))
-        if which then
-            aspectLabel:SetText("|cffff2020" .. which:upper() .. " IN COMBAT|r")
-            if not aspectFrame.warned and db.sound then
-                PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master")
-            end
-            aspectFrame.warned = true
-        else
-            aspectFrame.warned = nil
-            aspectLabel:SetText(db.locked and "" or "|cffabd473Aspect icon|r")
-        end
-        aspectFrame:Show()
-    elseif KnowsAnAspect() or not db.locked then
-        SetFlashing(false); aspectFrame.warned = nil
-        AspectLog(("aspect=none via %s combat=%s"):format(src, tostring(inCombat)))
-        -- no aspect up: red-edged question mark so it's obvious
-        aspectTex:SetTexture(NO_ASPECT_ICON)
-        aspectTex:SetDesaturated(true)
-        aspectTex:SetVertexColor(0.8, 0.8, 0.8)
-        aspectBorder:SetColorTexture(0.9, 0.1, 0.1, 0.9)
-        aspectLabel:SetText(db.locked and "|cffff2020no aspect|r" or "|cffabd473Aspect icon|r")
-        aspectFrame:Show()
-    else
-        SetFlashing(false)
-        aspectFrame:Hide()
-    end
-end
-
 -- Well Fed check (any class). Returns "fed", "eating" or "hungry"; nil if buffs can't be read
 local WELL_FED_NAMES = { ["Well Fed"] = true }
 local EATING_NAMES = { ["Food"] = true, ["Food & Drink"] = true }
@@ -788,32 +571,6 @@ local function ShouldSuppress()
         or (UnitInVehicle and UnitInVehicle("player"))
 end
 
-local AMMO_SLOT, RANGED_SLOT = 0, 18
-
--- Total of the equipped ammo across all bags and the quiver. The ammo slot's own count can
--- come up short on some clients, so take the larger of it and the item count for that ammo.
-local function AmmoCount()
-    local id = GetInventoryItemID("player", AMMO_SLOT)
-    if not id then return 0 end
-    local slot = GetInventoryItemCount("player", AMMO_SLOT) or 0
-    local items = 0
-    if C_Item and C_Item.GetItemCount then items = C_Item.GetItemCount(id) or 0
-    elseif GetItemCount then items = GetItemCount(id) or 0 end
-    return math.max(slot, items)
-end
-
-local function AmmoWarning()
-    if not GetInventoryItemID("player", RANGED_SLOT) then return nil end
-    if not GetInventoryItemID("player", AMMO_SLOT) then
-        return "|cffff2020NO AMMO EQUIPPED|r"
-    end
-    local count = AmmoCount()
-    if count <= db.ammoThreshold then
-        local colour = count <= db.ammoThreshold / 2 and "ff2020" or "ffa020"
-        return ("|cff%sLOW AMMO: %d left|r"):format(colour, count)
-    end
-end
-
 local MAINHAND_SLOT = 16
 
 -- True when the main hand holds a fishing pole (weapon class 2, subclass 20)
@@ -827,14 +584,6 @@ local function HasFishingPole()
     return subType == "Fishing Poles" or subType == "Fishing Pole"
 end
 
-local CALL_PET = 883
-
-local function PetWarning()
-    if not IsPlayerSpell(CALL_PET) then return nil end -- no pet until level 10
-    if not UnitExists("pet") then return "|cffff2020NO PET ACTIVE|r" end
-    if UnitIsDead("pet") then return "|cffff2020PET IS DEAD|r" end
-end
-
 ------------------------------------------------------------
 -- Update loop
 ------------------------------------------------------------
@@ -842,7 +591,7 @@ local wasShowing = false
 
 Update = function()
     if not db then return end
-    UpdateAspectIcon()
+    if Hunter then Hunter.UpdateAspectIcon() end
     if not db.locked then
         line1:SetText("|cffabd473TonyTools|r warnings")
         line2:SetText("Drag me, then lock in /tony")
@@ -877,20 +626,7 @@ Update = function()
             msgs[#msgs + 1] = ("|cff60b0ffWELL RESTED %d/3|r"):format(stacks)
         end
     end
-    if playerClass == "HUNTER" and not ShouldSuppress() then
-        if db.aspect and KnowsAnAspect() and not ActiveAspect()
-            and (not db.aspectCombatOnly or InCombatLockdown()) then
-            msgs[#msgs + 1] = "|cffff2020NO ASPECT ACTIVE|r"
-        end
-        if db.ammo then
-            local w = AmmoWarning()
-            if w then msgs[#msgs + 1] = w end
-        end
-        if db.pet then
-            local w = PetWarning()
-            if w then msgs[#msgs + 1] = w end
-        end
-    end
+    if Hunter and not ShouldSuppress() then Hunter.Warnings(msgs) end
 
     if #msgs > 0 then
         line1:SetText(msgs[1])
@@ -1122,9 +858,9 @@ local function QuestMax()
     return MAX_QUESTLOG_QUESTS or 40
 end
 
-local questCache = { count = 0, done = 0, xp = 0, money = 0, t = -100 }
--- A quest log reward (XP or money): by questID first, then by selecting the log entry.
--- getter is GetQuestLogRewardXP or GetQuestLogRewardMoney.
+local questCache = { count = 0, done = 0, xp = 0, t = -100 }
+-- A quest log reward: by questID first, then by selecting the log entry.
+-- getter is GetQuestLogRewardXP.
 local function Reward(getter, i, questID)
     if not getter then return 0 end
     if questID then
@@ -1139,13 +875,19 @@ local function Reward(getter, i, questID)
     return 0
 end
 
--- Copper amount as coloured text: "1g 23s", "45s 6c" or "78c"
-local function FormatMoney(copper)
+-- Copper amount as coloured text: "1g 23s", "45s 6c" or "78c".
+-- With full set, every part is shown: "1g 23s 45c".
+local function FormatMoney(copper, full)
     copper = math.floor(copper or 0)
     local g, sv, c = math.floor(copper / 10000), math.floor(copper % 10000 / 100), copper % 100
     local G = function(n) return C("ffd100", n .. "g") end
     local S = function(n) return C("c7c7cf", n .. "s") end
     local K = function(n) return C("e08a4a", n .. "c") end
+    if full then
+        if g > 0 then return G(g) .. " " .. S(sv) .. " " .. K(c) end
+        if sv > 0 then return S(sv) .. " " .. K(c) end
+        return K(c)
+    end
     if g > 0 then return sv > 0 and (G(g) .. " " .. S(sv)) or G(g) end
     if sv > 0 then return c > 0 and (S(sv) .. " " .. K(c)) or S(sv) end
     return K(c)
@@ -1195,22 +937,20 @@ local function ScanQuests()
         if db then db.questError = questDebug.error end
         return questCache
     end
-    local done, total, money, doneNames = 0, 0, 0, {}
+    local done, total, doneNames = 0, 0, {}
     for _, q in ipairs(list) do
         if q.complete then
             done = done + 1
             local xpReward = Reward(GetQuestLogRewardXP, q.index, q.questID)
-            local moneyReward = Reward(GetQuestLogRewardMoney, q.index, q.questID)
             total = total + xpReward
-            money = money + moneyReward
-            doneNames[#doneNames + 1] = { title = q.title, xp = xpReward, money = moneyReward }
+            doneNames[#doneNames + 1] = { title = q.title, xp = xpReward }
         end
     end
     if selected and selected > 0 and SelectQuestLogEntry then pcall(SelectQuestLogEntry, selected) end
     -- the API count includes quests under collapsed headers; the list only has the visible ones
     local count = math.max(reported or 0, #list)
     questDebug = { api = api, reported = reported, listed = #list, count = count, done = done }
-    questCache = { count = count, done = done, xp = total, money = money, list = doneNames, t = GetTime() }
+    questCache = { count = count, done = done, xp = total, list = doneNames, t = GetTime() }
     return questCache
 end
 
@@ -1313,6 +1053,32 @@ fBags.tip = function(self, tt)
 end
 Wire(fBags)
 
+-- Gold: money this character carries
+local loginMoney -- money at login, for the change this session
+local fGold = NewField("gold", "Interface\\Icons\\INV_Misc_Coin_01")
+SkinIcon(fGold.ib, barMasque)
+fGold.update = function()
+    return FormatMoney(GetMoney and GetMoney() or 0)
+end
+fGold.click = function()
+    if ToggleAllBags then ToggleAllBags() elseif OpenAllBags then OpenAllBags() end
+end
+fGold.tip = function(self, tt)
+    local money = GetMoney and GetMoney() or 0
+    tt:AddLine("Gold", 0.67, 0.83, 0.45)
+    tt:AddDoubleLine(UnitName("player") or "Carried", FormatMoney(money, true), 1, 1, 1, 1, 1, 1)
+    local change = money - (loginMoney or money)
+    if change > 0 then
+        tt:AddDoubleLine("This session", C("20ff20", "+") .. FormatMoney(change, true), 0.8, 0.8, 0.8, 1, 1, 1)
+    elseif change < 0 then
+        tt:AddDoubleLine("This session", C("ff2020", "-") .. FormatMoney(-change, true), 0.8, 0.8, 0.8, 1, 1, 1)
+    else
+        tt:AddDoubleLine("This session", "no change", 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
+    end
+    Hint(tt, "Click: open bags   Right-click: TonyTools settings")
+end
+Wire(fGold)
+
 -- Quests
 local fQuests = NewField("quests", "Interface\\Icons\\INV_Misc_Book_08")
 SkinIcon(fQuests.ib, barMasque)
@@ -1321,10 +1087,7 @@ fQuests.update = function()
     local max = QuestMax()
     local col = q.count >= max and "ff2020" or q.count >= max - 3 and "ffa020" or "ffffff"
     local s = C(col, q.count) .. C("b0b0b0", "/" .. max)
-    if q.done > 0 then
-        s = s .. C("ffc826", "  " .. q.done)
-        if (q.money or 0) > 0 then s = s .. C("b0b0b0", " (") .. FormatMoney(q.money) .. C("b0b0b0", ")") end
-    end
+    if q.done > 0 then s = s .. C("ffc826", "  " .. q.done) end
     return s
 end
 fQuests.click = function()
@@ -1337,14 +1100,9 @@ fQuests.tip = function(self, tt)
     tt:AddDoubleLine("Quests", ("%d / %d"):format(q.count, QuestMax()), 0.67, 0.83, 0.45, 1, 1, 1)
     if q.done > 0 then
         tt:AddLine(" ")
-        local totalText = Short(q.xp) .. " XP"
-        if (q.money or 0) > 0 then totalText = totalText .. "  " .. FormatMoney(q.money) end
-        tt:AddDoubleLine("Ready to hand in", totalText, 1, 0.78, 0.15, 1, 0.78, 0.15)
+        tt:AddDoubleLine("Ready to hand in", Short(q.xp) .. " XP", 1, 0.78, 0.15, 1, 0.78, 0.15)
         for _, d in ipairs(q.list or {}) do
-            local parts = {}
-            if d.xp > 0 then parts[#parts + 1] = Short(d.xp) .. " XP" end
-            if (d.money or 0) > 0 then parts[#parts + 1] = FormatMoney(d.money) end
-            tt:AddDoubleLine("  " .. d.title, table.concat(parts, "  "), 1, 1, 1, 0.8, 0.8, 0.8)
+            tt:AddDoubleLine("  " .. d.title, d.xp > 0 and (Short(d.xp) .. " XP") or "", 1, 1, 1, 0.8, 0.8, 0.8)
         end
     end
     Hint(tt, "Click: quest log   Right-click: TonyTools settings")
@@ -1634,113 +1392,419 @@ end
 Wire(fTodo)
 
 -- Ping: home (local) and world latency, with a little three-bar signal icon
--- Ammo (hunters): count of the equipped ammo, coloured against the low-ammo warning threshold
-local fAmmo, UpdateAmmo
-do
-    local DEFAULT_ICON = "Interface\\Icons\\INV_Ammo_Arrow_02"
-    fAmmo = NewField("ammo", DEFAULT_ICON)
-    SkinIcon(fAmmo.ib, barMasque)
+------------------------------------------------------------
+-- Hunter module: aspect icon, aspect/ammo/pet warnings and the ammo field on the bar.
+-- Only built on a hunter. On every other class this block is skipped, so none of its
+-- frames or functions exist and Hunter stays nil.
+------------------------------------------------------------
+if isHunter then
+    -- Aspect icon: shows the aspect currently active
+    local aspectFrame = CreateFrame("Button", "TonyToolsAspectIcon", UIParent)
+    aspectFrame:SetSize(40, 40)
+    aspectFrame:SetFrameStrata("MEDIUM")
+    aspectFrame:SetMovable(true)
+    aspectFrame:SetClampedToScreen(true)
+    aspectFrame:RegisterForDrag("LeftButton")
+    aspectFrame:SetScript("OnDragStart", aspectFrame.StartMoving)
+    aspectFrame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local p, _, rp, x, y = self:GetPoint()
+        db.aspectPoint = { p, rp, x, y }
+    end)
+    aspectFrame:Hide()
 
-    -- nil when the field shouldn't show (not a hunter, or no ranged weapon)
-    local function AmmoState()
-        if playerClass ~= "HUNTER" or not GetInventoryItemID("player", RANGED_SLOT) then return nil end
-        if not GetInventoryItemID("player", AMMO_SLOT) then return "none" end
-        return AmmoCount()
-    end
-    fAmmo.wanted = function() return AmmoState() ~= nil end
+    local aspectBorder = aspectFrame:CreateTexture(nil, "BACKGROUND")
+    aspectBorder:SetPoint("TOPLEFT", -2, 2)
+    aspectBorder:SetPoint("BOTTOMRIGHT", 2, -2)
+    aspectBorder:SetColorTexture(0, 0, 0, 0.9)
 
-    -- every ammo type in the bags (item class 6 = projectile), by item ID
-    local stock = {} -- { [itemID] = { count, name } }
-    local function ItemClass(id)
-        local fn = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
-        if not fn then return nil end
-        return select(6, fn(id))
+    local aspectTex = aspectFrame:CreateTexture(nil, "ARTWORK")
+    aspectTex:SetAllPoints()
+    aspectTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    -- red flash overlay (Cheetah in combat)
+    local aspectFlash = aspectFrame:CreateTexture(nil, "OVERLAY")
+    aspectFlash:SetAllPoints()
+    aspectFlash:SetColorTexture(1, 0, 0, 1)
+    aspectFlash:SetBlendMode("ADD")
+    aspectFlash:SetAlpha(0)
+
+    local flashing, flashT, recheckT = false, 0, 0
+    local UpdateAspectIcon -- defined with the hunter checks
+    aspectFrame:SetScript("OnUpdate", function(self, elapsed)
+        -- re-check the aspect several times a second so the flash never sticks
+        recheckT = recheckT + elapsed
+        if recheckT >= 0.2 then
+            recheckT = 0
+            if db and UpdateAspectIcon then UpdateAspectIcon() end
+        end
+        if not flashing then return end
+        flashT = flashT + elapsed
+        local a = math.abs(math.sin(flashT * 5))
+        aspectFlash:SetAlpha(0.15 + 0.6 * a)
+        aspectBorder:SetColorTexture(0.4 + 0.6 * a, 0, 0, 1)
+    end)
+
+    local function SetFlashing(on)
+        if on == flashing then return end
+        flashing, flashT = on, 0
+        if not on then aspectFlash:SetAlpha(0) end
     end
-    local function ScanAmmo()
-        wipe(stock)
-        local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
-        if not numSlots then return end
-        for bag = 0, 4 do
-            for slot = 1, numSlots(bag) or 0 do
-                local id, count
-                if C_Container and C_Container.GetContainerItemInfo then
-                    local info = C_Container.GetContainerItemInfo(bag, slot)
-                    if info then id, count = info.itemID, info.stackCount end
-                elseif GetContainerItemInfo then
-                    local _, c, _, _, _, _, _, _, _, itemID = GetContainerItemInfo(bag, slot)
-                    id, count = itemID, c
-                end
-                if id and ItemClass(id) == 6 then
-                    local e = stock[id] or { count = 0 }
-                    e.count = e.count + (count or 0)
-                    stock[id] = e
-                end
+
+    local aspectLabel = aspectFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    aspectLabel:SetPoint("TOP", aspectFrame, "BOTTOM", 0, -3)
+
+    local aspectCurrent -- name of the active aspect, for the tooltip
+    aspectFrame:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("|cffabd473TonyTools|r aspect")
+        GameTooltip:AddLine(aspectCurrent or "No aspect active", 1, 1, 1)
+        GameTooltip:AddLine("Drag to move. Lock in /tony.", 0.8, 0.8, 0.8)
+        GameTooltip:Show()
+    end)
+    aspectFrame:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    -- Masque skin for the aspect icon (its own group, "TonyTools > Aspect Icon")
+    local aspectMasque = Masque and Masque:Group("TonyTools", "Aspect Icon")
+    if aspectMasque then
+        aspectFrame:SetNormalTexture("Interface\\Buttons\\UI-Quickslot2")
+        aspectMasque:AddButton(aspectFrame, { Icon = aspectTex, Normal = aspectFrame:GetNormalTexture() })
+        aspectBorder:SetAlpha(0) -- the skin draws the border
+    end
+    local aspectSkinSize
+
+    -- Aspect checks
+    -- Rank 1 IDs; names cover every rank
+    local ASPECT_IDS = {
+        13165, -- Hawk
+        13163, -- Monkey
+        5118,  -- Cheetah
+        13159, -- Pack
+        13161, -- Beast
+        20043, -- Wild
+    }
+    local aspectNames = {}
+
+    local function BuildAspectNames()
+        for _, id in ipairs(ASPECT_IDS) do
+            local n = SpellName(id)
+            if n then aspectNames[n] = true end
+        end
+    end
+
+    local function KnowsAnAspect()
+        for _, id in ipairs(ASPECT_IDS) do
+            if IsPlayerSpell(id) then return true end
+        end
+        return false
+    end
+
+    local function HasAspect()
+        for i = 1, 40 do
+            local name = BuffName("player", i)
+            if not name then return false end
+            if aspectNames[name] then return true end
+        end
+        return false
+    end
+
+    local CHEETAH, PACK = 5118, 13159
+    local cheetahName, packName
+
+    local function SpellIcon(id)
+        if GetSpellTexture then return GetSpellTexture(id) end
+        if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(id) end
+    end
+
+    -- Last aspect cast, from UNIT_SPELLCAST_SUCCEEDED (backup for buff reads)
+    local lastCast -- { name, icon, t }
+
+    -- Diagnostic log saved to TonyToolsCharDB.aspectLog (read after /reload)
+    local lastLogged
+    local function AspectLog(msg)
+        if msg == lastLogged then return end
+        lastLogged = msg
+        db.aspectLog = db.aspectLog or {}
+        local log = db.aspectLog
+        log[#log + 1] = (date and date("%H:%M:%S") or "") .. string.format(" t=%.1f ", GetTime and GetTime() or 0) .. msg
+        while #log > 60 do table.remove(log, 1) end
+    end
+
+    -- Scan buffs for an aspect. Returns name, icon, spellId, scanOk
+    local function ScanAspect()
+        local ok, name, icon, spellId = pcall(function()
+            for i = 1, 40 do
+                local n, ic, id = BuffInfo("player", i)
+                if not n then return nil end
+                if aspectNames[n] or id == CHEETAH or id == PACK then return n, ic, id end
+            end
+        end)
+        if not ok then return nil, nil, nil, false, name end -- name holds the error
+        return name, icon, spellId, true
+    end
+
+    -- Active aspect: buff scan, overridden by a fresh cast if the buffs haven't caught up
+    local function ActiveAspect()
+        local name, icon, spellId, ok, err = ScanAspect()
+        local src = "buffs"
+        if not ok then
+            src = "cast (buff read failed: " .. tostring(err) .. ")"
+            if lastCast then name, icon, spellId = lastCast.name, lastCast.icon, nil else name = nil end
+        elseif lastCast and GetTime and GetTime() - lastCast.t < 2 and lastCast.name ~= name then
+            src = "cast (buffs said " .. tostring(name) .. ")"
+            name, icon, spellId = lastCast.name, lastCast.icon, nil
+        end
+        return name, icon, spellId, src
+    end
+
+    local function DangerName(name, spellId)
+        if spellId == CHEETAH or (name and name == cheetahName) then return "Cheetah" end
+        if spellId == PACK or (name and name == packName) then return "Pack" end
+    end
+
+    local NO_ASPECT_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
+
+    local UpdateAspectIconInner
+    local aspectErrReported = false
+    UpdateAspectIcon = function()
+        local ok, err = pcall(UpdateAspectIconInner)
+        if not ok then
+            SetFlashing(false)
+            if db then AspectLog("ERROR " .. tostring(err)) end
+            if not aspectErrReported then
+                aspectErrReported = true
+                Print("|cffff2020aspect icon error:|r " .. tostring(err))
             end
         end
     end
-    fAmmo.scan = function() pcall(ScanAmmo) end
 
-    -- ammo in the bags other than the equipped kind
-    local function OtherAmmo()
-        local equipped = GetInventoryItemID("player", AMMO_SLOT)
-        local n = 0
-        for id, e in pairs(stock) do if id ~= equipped then n = n + e.count end end
-        return n
-    end
-
-    fAmmo.update = function(self)
-        local n = AmmoState()
-        self.ib.icon:SetTexture(GetInventoryItemTexture("player", AMMO_SLOT) or DEFAULT_ICON)
-        if n == nil then return "" end
-        if n == "none" then return C("ff2020", "No ammo") end
-        local th = db.ammoThreshold or 200
-        local col = n <= th / 2 and "ff2020" or n <= th and "ffa020" or "ffffff"
-        local other = OtherAmmo()
-        return C(col, n) .. (other > 0 and C("9d9d9d", " +" .. other) or "")
-    end
-    fAmmo.click = function()
-        if ToggleAllBags then ToggleAllBags() elseif OpenAllBags then OpenAllBags() end
-    end
-    fAmmo.tip = function(self, tt)
-        local n = AmmoState()
-        if n ~= "none" and n ~= nil and tt.SetInventoryItem then
-            tt:SetInventoryItem("player", AMMO_SLOT)
-            tt:AddLine(" ")
+    UpdateAspectIconInner = function()
+        if not db.aspectIcon then SetFlashing(false); aspectFrame:Hide() return end
+        cheetahName = cheetahName or SpellName(CHEETAH)
+        packName = packName or SpellName(PACK)
+        local size = db.aspectIconSize or 40
+        if size ~= aspectSkinSize then
+            aspectSkinSize = size
+            aspectFrame:SetSize(size, size)
+            if aspectMasque then aspectMasque:ReSkin(aspectFrame) end
+        end
+        local name, icon, spellId, src = ActiveAspect()
+        aspectCurrent = name
+        local inCombat = UnitAffectingCombat("player") and true or false
+        if name then
+            aspectTex:SetTexture(icon or NO_ASPECT_ICON)
+            aspectTex:SetDesaturated(false)
+            aspectTex:SetVertexColor(1, 1, 1)
+            aspectBorder:SetColorTexture(0, 0, 0, 0.9)
+            local which = db.cheetahFlash and inCombat and DangerName(name, spellId)
+            SetFlashing(which and true or false)
+            AspectLog(("aspect=%s id=%s via %s combat=%s flash=%s"):format(
+                tostring(name), tostring(spellId), src, tostring(inCombat), tostring(which or false)))
+            if which then
+                aspectLabel:SetText("|cffff2020" .. which:upper() .. " IN COMBAT|r")
+                if not aspectFrame.warned and db.sound then
+                    PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master")
+                end
+                aspectFrame.warned = true
+            else
+                aspectFrame.warned = nil
+                aspectLabel:SetText(db.locked and "" or "|cffabd473Aspect icon|r")
+            end
+            aspectFrame:Show()
+        elseif KnowsAnAspect() or not db.locked then
+            SetFlashing(false); aspectFrame.warned = nil
+            AspectLog(("aspect=none via %s combat=%s"):format(src, tostring(inCombat)))
+            -- no aspect up: red-edged question mark so it's obvious
+            aspectTex:SetTexture(NO_ASPECT_ICON)
+            aspectTex:SetDesaturated(true)
+            aspectTex:SetVertexColor(0.8, 0.8, 0.8)
+            aspectBorder:SetColorTexture(0.9, 0.1, 0.1, 0.9)
+            aspectLabel:SetText(db.locked and "|cffff2020no aspect|r" or "|cffabd473Aspect icon|r")
+            aspectFrame:Show()
         else
-            tt:AddLine("Ammo", 0.67, 0.83, 0.45)
+            SetFlashing(false)
+            aspectFrame:Hide()
         end
-        if n == "none" then
-            tt:AddLine("No ammo equipped", 1, 0.13, 0.13)
-        elseif n then
-            tt:AddDoubleLine("Equipped ammo, all bags", n, 1, 1, 1, 1, 1, 1)
+    end
+
+    local AMMO_SLOT, RANGED_SLOT = 0, 18
+
+    -- Total of the equipped ammo across all bags and the quiver. The ammo slot's own count can
+    -- come up short on some clients, so take the larger of it and the item count for that ammo.
+    local function AmmoCount()
+        local id = GetInventoryItemID("player", AMMO_SLOT)
+        if not id then return 0 end
+        local slot = GetInventoryItemCount("player", AMMO_SLOT) or 0
+        local items = 0
+        if C_Item and C_Item.GetItemCount then items = C_Item.GetItemCount(id) or 0
+        elseif GetItemCount then items = GetItemCount(id) or 0 end
+        return math.max(slot, items)
+    end
+
+    local function AmmoWarning()
+        if not GetInventoryItemID("player", RANGED_SLOT) then return nil end
+        if not GetInventoryItemID("player", AMMO_SLOT) then
+            return "|cffff2020NO AMMO EQUIPPED|r"
         end
-        ScanAmmo()
-        local equipped = GetInventoryItemID("player", AMMO_SLOT)
-        local any = false
-        for id, e in pairs(stock) do
-            if id ~= equipped then
-                if not any then tt:AddLine(" "); tt:AddLine("Other ammo in your bags", 0.67, 0.83, 0.45); any = true end
-                local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
-                    or (GetItemInfo and GetItemInfo(id)) or ("item " .. id)
-                tt:AddDoubleLine("  " .. name, e.count, 1, 1, 1, 0.8, 0.8, 0.8)
+        local count = AmmoCount()
+        if count <= db.ammoThreshold then
+            local colour = count <= db.ammoThreshold / 2 and "ff2020" or "ffa020"
+            return ("|cff%sLOW AMMO: %d left|r"):format(colour, count)
+        end
+    end
+
+    local CALL_PET = 883
+
+    local function PetWarning()
+        if not IsPlayerSpell(CALL_PET) then return nil end -- no pet until level 10
+        if not UnitExists("pet") then return "|cffff2020NO PET ACTIVE|r" end
+        if UnitIsDead("pet") then return "|cffff2020PET IS DEAD|r" end
+    end
+
+    -- Ammo field: count of the equipped ammo, coloured against the low-ammo warning threshold
+    local fAmmo, UpdateAmmo
+    do
+        local DEFAULT_ICON = "Interface\\Icons\\INV_Ammo_Arrow_02"
+        fAmmo = NewField("ammo", DEFAULT_ICON)
+        SkinIcon(fAmmo.ib, barMasque)
+
+        -- nil when the field shouldn't show (no ranged weapon)
+        local function AmmoState()
+            if not GetInventoryItemID("player", RANGED_SLOT) then return nil end
+            if not GetInventoryItemID("player", AMMO_SLOT) then return "none" end
+            return AmmoCount()
+        end
+        fAmmo.wanted = function() return AmmoState() ~= nil end
+
+        -- every ammo type in the bags (item class 6 = projectile), by item ID
+        local stock = {} -- { [itemID] = { count, name } }
+        local function ItemClass(id)
+            local fn = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+            if not fn then return nil end
+            return select(6, fn(id))
+        end
+        local function ScanAmmo()
+            wipe(stock)
+            local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+            if not numSlots then return end
+            for bag = 0, 4 do
+                for slot = 1, numSlots(bag) or 0 do
+                    local id, count
+                    if C_Container and C_Container.GetContainerItemInfo then
+                        local info = C_Container.GetContainerItemInfo(bag, slot)
+                        if info then id, count = info.itemID, info.stackCount end
+                    elseif GetContainerItemInfo then
+                        local _, c, _, _, _, _, _, _, _, itemID = GetContainerItemInfo(bag, slot)
+                        id, count = itemID, c
+                    end
+                    if id and ItemClass(id) == 6 then
+                        local e = stock[id] or { count = 0 }
+                        e.count = e.count + (count or 0)
+                        stock[id] = e
+                    end
+                end
             end
         end
-        tt:AddDoubleLine("Warning at", db.ammoThreshold or 200, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
-        Hint(tt, "Click: open bags   Right-click: TonyTools settings")
-    end
-    Wire(fAmmo)
+        fAmmo.scan = function() pcall(ScanAmmo) end
 
-    -- ammo goes down with every shot: check each second, re-fit the bar when the field
-    -- appears/disappears or its text changes width
-    UpdateAmmo = function()
-        if not db or not db.bar or not db.barAmmo then return end
-        local want = fAmmo.wanted()
-        if want ~= (fAmmo:IsShown() and true or false) then RefreshBar() return end
-        if not want then return end
-        local before = fAmmo.text:GetStringWidth()
-        fAmmo.text:SetText(fAmmo.update(fAmmo))
-        if math.abs(fAmmo.text:GetStringWidth() - before) >= 1 then RefreshBar() end
+        -- ammo in the bags other than the equipped kind
+        local function OtherAmmo()
+            local equipped = GetInventoryItemID("player", AMMO_SLOT)
+            local n = 0
+            for id, e in pairs(stock) do if id ~= equipped then n = n + e.count end end
+            return n
+        end
+
+        fAmmo.update = function(self)
+            local n = AmmoState()
+            self.ib.icon:SetTexture(GetInventoryItemTexture("player", AMMO_SLOT) or DEFAULT_ICON)
+            if n == nil then return "" end
+            if n == "none" then return C("ff2020", "No ammo") end
+            local th = db.ammoThreshold or 200
+            local col = n <= th / 2 and "ff2020" or n <= th and "ffa020" or "ffffff"
+            local other = OtherAmmo()
+            return C(col, n) .. (other > 0 and C("9d9d9d", " +" .. other) or "")
+        end
+        fAmmo.click = function()
+            if ToggleAllBags then ToggleAllBags() elseif OpenAllBags then OpenAllBags() end
+        end
+        fAmmo.tip = function(self, tt)
+            local n = AmmoState()
+            if n ~= "none" and n ~= nil and tt.SetInventoryItem then
+                tt:SetInventoryItem("player", AMMO_SLOT)
+                tt:AddLine(" ")
+            else
+                tt:AddLine("Ammo", 0.67, 0.83, 0.45)
+            end
+            if n == "none" then
+                tt:AddLine("No ammo equipped", 1, 0.13, 0.13)
+            elseif n then
+                tt:AddDoubleLine("Equipped ammo, all bags", n, 1, 1, 1, 1, 1, 1)
+            end
+            ScanAmmo()
+            local equipped = GetInventoryItemID("player", AMMO_SLOT)
+            local any = false
+            for id, e in pairs(stock) do
+                if id ~= equipped then
+                    if not any then tt:AddLine(" "); tt:AddLine("Other ammo in your bags", 0.67, 0.83, 0.45); any = true end
+                    local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
+                        or (GetItemInfo and GetItemInfo(id)) or ("item " .. id)
+                    tt:AddDoubleLine("  " .. name, e.count, 1, 1, 1, 0.8, 0.8, 0.8)
+                end
+            end
+            tt:AddDoubleLine("Warning at", db.ammoThreshold or 200, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
+            Hint(tt, "Click: open bags   Right-click: TonyTools settings")
+        end
+        Wire(fAmmo)
+
+        -- ammo goes down with every shot: check each second, re-fit the bar when the field
+        -- appears/disappears or its text changes width
+        UpdateAmmo = function()
+            if not db or not db.bar or not db.barAmmo then return end
+            local want = fAmmo.wanted()
+            if want ~= (fAmmo:IsShown() and true or false) then RefreshBar() return end
+            if not want then return end
+            local before = fAmmo.text:GetStringWidth()
+            fAmmo.text:SetText(fAmmo.update(fAmmo))
+            if math.abs(fAmmo.text:GetStringWidth() - before) >= 1 then RefreshBar() end
+        end
     end
+
+    -- What the rest of the addon may call
+    Hunter.aspectFrame = aspectFrame
+    Hunter.UpdateAspectIcon = UpdateAspectIcon
+    Hunter.BuildAspectNames = BuildAspectNames
+    Hunter.fAmmo = fAmmo
+    Hunter.UpdateAmmo = UpdateAmmo
+
+    -- Adds the hunter warnings (no aspect, low ammo, pet) to the list on screen
+    Hunter.Warnings = function(msgs)
+        if db.aspect and KnowsAnAspect() and not ActiveAspect()
+            and (not db.aspectCombatOnly or InCombatLockdown()) then
+            msgs[#msgs + 1] = "|cffff2020NO ASPECT ACTIVE|r"
+        end
+        if db.ammo then
+            local w = AmmoWarning()
+            if w then msgs[#msgs + 1] = w end
+        end
+        if db.pet then
+            local w = PetWarning()
+            if w then msgs[#msgs + 1] = w end
+        end
+    end
+
+    -- Remembers the last aspect cast (UNIT_SPELLCAST_SUCCEEDED)
+    Hunter.OnSpellCast = function(spellId)
+        local name = spellId and SpellName(spellId)
+        if name and aspectNames[name] then
+            lastCast = { name = name, icon = SpellIcon(spellId), t = GetTime() }
+            AspectLog("cast " .. name .. " (" .. tostring(spellId) .. ")")
+        end
+    end
+
+    -- For /tony buffs
+    Hunter.IsAspect = function(name) return aspectNames[name] end
+    Hunter.FlashState = function() return flashing, cheetahName, packName end
 end
 
 local fPing, UpdatePing
@@ -1923,7 +1987,9 @@ RefreshBar = function()
     end
     Add(fGuild, db.barGuild)
     Add(fBags, db.barBags)
-    Add(fAmmo, db.barAmmo and fAmmo.wanted())
+    Add(fGold, db.barGold)
+    local fAmmo = Hunter and Hunter.fAmmo -- hunters only
+    if fAmmo then Add(fAmmo, db.barAmmo and fAmmo.wanted()) end
     Add(fQuests, db.barQuests)
     Add(fProfs, db.profs)
     Add(fDur, db.barDurability and GetDurability() ~= nil)
@@ -1934,9 +2000,10 @@ RefreshBar = function()
 
     if InCombatLockdown() then return end -- the layout catches up when combat ends
 
-    for _, f in ipairs({ fGuild, fBags, fAmmo, fQuests, fProfs, fDur, fTodo, fPing }) do
+    for _, f in ipairs({ fGuild, fBags, fGold, fQuests, fProfs, fDur, fTodo, fPing }) do
         if not f.want then f:Hide() end
     end
+    if fAmmo and not fAmmo.want then fAmmo:Hide() end
     if not fProfs.want then flyout:Hide() end
 
     local hearth = db.barHearth
@@ -2156,41 +2223,44 @@ local function Check(key, label, indent)
     return cb
 end
 
-Header("Hunter")
-Check("aspect", "Warn when no aspect is active")
-Check("aspectCombatOnly", "Only in combat", 24)
-Check("ammo", "Warn when ammo is low")
+local thBox -- ammo threshold box (hunters only)
+if isHunter then
+    Header("Hunter")
+    Check("aspect", "Warn when no aspect is active")
+    Check("aspectCombatOnly", "Only in combat", 24)
+    Check("ammo", "Warn when ammo is low")
 
--- ammo threshold box
-local thLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-thLabel:SetPoint("TOPLEFT", 46, y - 6)
-thLabel:SetText("Warn at or below")
-local thBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
-thBox:SetSize(50, 20)
-thBox:SetPoint("LEFT", thLabel, "RIGHT", 10, 0)
-thBox:SetAutoFocus(false)
-thBox:SetNumeric(true)
-thBox:SetMaxLetters(4)
-local thSuffix = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-thSuffix:SetPoint("LEFT", thBox, "RIGHT", 6, 0)
-thSuffix:SetText("rounds")
-local function SaveThreshold(self)
-    local n = tonumber(self:GetText())
-    if n and n > 0 then db.ammoThreshold = math.floor(n) end
-    self:SetText(tostring(db.ammoThreshold))
-    self:ClearFocus()
-    Update()
+    -- ammo threshold box
+    local thLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    thLabel:SetPoint("TOPLEFT", 46, y - 6)
+    thLabel:SetText("Warn at or below")
+    thBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+    thBox:SetSize(50, 20)
+    thBox:SetPoint("LEFT", thLabel, "RIGHT", 10, 0)
+    thBox:SetAutoFocus(false)
+    thBox:SetNumeric(true)
+    thBox:SetMaxLetters(4)
+    local thSuffix = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    thSuffix:SetPoint("LEFT", thBox, "RIGHT", 6, 0)
+    thSuffix:SetText("rounds")
+    local function SaveThreshold(self)
+        local n = tonumber(self:GetText())
+        if n and n > 0 then db.ammoThreshold = math.floor(n) end
+        self:SetText(tostring(db.ammoThreshold))
+        self:ClearFocus()
+        Update()
+    end
+    thBox:SetScript("OnEnterPressed", SaveThreshold)
+    thBox:SetScript("OnEditFocusLost", SaveThreshold)
+    thBox:SetScript("OnEscapePressed", function(self)
+        self:SetText(tostring(db.ammoThreshold)); self:ClearFocus()
+    end)
+    y = y - 36
+    Check("pet", "Warn when no pet is active")
+    Check("aspectIcon", "Show current aspect icon (movable)")
+    Check("cheetahFlash", "Flash red: Cheetah/Pack in combat", 24)
+    y = y - 6
 end
-thBox:SetScript("OnEnterPressed", SaveThreshold)
-thBox:SetScript("OnEditFocusLost", SaveThreshold)
-thBox:SetScript("OnEscapePressed", function(self)
-    self:SetText(tostring(db.ammoThreshold)); self:ClearFocus()
-end)
-y = y - 36
-Check("pet", "Warn when no pet is active")
-Check("aspectIcon", "Show current aspect icon (movable)")
-Check("cheetahFlash", "Flash red: Cheetah/Pack in combat", 24)
-y = y - 6
 
 Header("General")
 Check("sound", "Play sounds for warnings and training")
@@ -2206,7 +2276,8 @@ Header("Data bar (top of screen)")
 Check("bar", "Show the data bar")
 Check("barGuild", "Guild members online", 24)
 Check("barBags", "Free bag slots", 24)
-Check("barAmmo", "Ammo count (hunters)", 24)
+Check("barGold", "Gold", 24)
+if isHunter then Check("barAmmo", "Ammo count", 24) end
 Check("barQuests", "Quest count", 24)
 Check("profs", "Professions (hover to list them)", 24)
 Check("barDurability", "Durability", 24)
@@ -2221,8 +2292,9 @@ local masqueNote = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"
 masqueNote:SetPoint("TOPLEFT", 16 + colX, y - 4)
 masqueNote:SetWidth(280)
 masqueNote:SetJustifyH("LEFT")
-masqueNote:SetText(Masque and "Icon skins: Masque > TonyTools (Data Bar, Aspect Icon)"
-    or "Install Masque to skin the bar and aspect icons")
+masqueNote:SetText(Masque and (isHunter and "Icon skins: Masque > TonyTools (Data Bar, Aspect Icon)"
+        or "Icon skins: Masque > TonyTools (Data Bar)")
+    or (isHunter and "Install Masque to skin the bar and aspect icons" or "Install Masque to skin the bar icons"))
 
 -- buttons
 local lockBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
@@ -2235,15 +2307,20 @@ resetBtn:SetText("Reset to defaults")
 
 local function RefreshPanel()
     for key, cb in pairs(checks) do cb:SetChecked(db[key]) end
-    -- grey out the combat-only option when the aspect warning is off
-    if db.aspect then checks.aspectCombatOnly:Enable() else checks.aspectCombatOnly:Disable() end
-    if db.aspectIcon then checks.cheetahFlash:Enable() else checks.cheetahFlash:Disable() end
-    if db.wellFed then checks.wellFedCombatOnly:Enable() else checks.wellFedCombatOnly:Disable() end
-    for _, k in ipairs({ "barGuild", "barBags", "barAmmo", "barQuests", "profs", "barDurability", "barTodo",
-                         "barPing", "barHearth", "xpBar", "barPush" }) do
-        if db.bar then checks[k]:Enable() else checks[k]:Disable() end
+    if isHunter then
+        -- grey out the combat-only option when the aspect warning is off
+        if db.aspect then checks.aspectCombatOnly:Enable() else checks.aspectCombatOnly:Disable() end
+        if db.aspectIcon then checks.cheetahFlash:Enable() else checks.cheetahFlash:Disable() end
+        thBox:SetText(tostring(db.ammoThreshold))
     end
-    thBox:SetText(tostring(db.ammoThreshold))
+    if db.wellFed then checks.wellFedCombatOnly:Enable() else checks.wellFedCombatOnly:Disable() end
+    for _, k in ipairs({ "barGuild", "barBags", "barGold", "barAmmo", "barQuests", "profs", "barDurability",
+                         "barTodo", "barPing", "barHearth", "xpBar", "barPush" }) do
+        local cb = checks[k] -- barAmmo only exists on a hunter
+        if cb then
+            if db.bar then cb:Enable() else cb:Disable() end
+        end
+    end
     lockBtn:SetText(db.locked and "Move displays" or "Lock displays")
 end
 
@@ -2290,7 +2367,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
     elseif event == "GUILD_ROSTER_UPDATE" or event == "PLAYER_GUILD_UPDATE"
         or event == "BAG_UPDATE_DELAYED" then
         if event == "BAG_UPDATE_DELAYED" then
-            fAmmo.scan()
+            if Hunter then Hunter.fAmmo.scan() end
             bagScanned = false -- look for the sleeping bag again
             RefreshBar(); Update()
             return
@@ -2299,6 +2376,9 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         return
     elseif event == "BAG_UPDATE_COOLDOWN" then
         UpdateHearth()
+        return
+    elseif event == "PLAYER_MONEY" then
+        RefreshBar() -- the gold field changes width
         return
     elseif event == "PLAYER_XP_UPDATE" or event == "UPDATE_EXHAUSTION" or event == "PLAYER_UPDATE_RESTING" then
         UpdateXP()
@@ -2323,8 +2403,20 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         if barPending then ApplyBar() else RefreshBar() end -- catch up on layout changes from combat
     end
     if event == "PLAYER_LOGIN" then
-        TonyToolsDB = TonyToolsDB or {}
-        db = TonyToolsDB
+        -- Settings are per character. Before 0.10.0 they were shared by the whole account in
+        -- TonyToolsDB, and those were the hunter's: the first hunter to log in takes them over
+        -- (todo list and positions included). The old table is left alone as a backup.
+        TonyToolsCharDB = TonyToolsCharDB or {}
+        db = TonyToolsCharDB
+        local old = TonyToolsDB
+        if isHunter and type(old) == "table" and next(old) and not old.movedTo then
+            for k, v in pairs(old) do
+                if db[k] == nil then db[k] = v end
+            end
+            old.movedTo = (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "?")
+            Print("settings are now saved per character; this hunter kept the old ones.")
+        end
+        loginMoney = GetMoney and GetMoney() or 0
         for k, v in pairs(defaults) do
             if db[k] == nil then db[k] = v end
         end
@@ -2335,7 +2427,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         ApplyMinimap()
         -- todo list stays closed on login/reload; open it from the minimap button or /tony
         ApplyLock()
-        BuildAspectNames()
+        if Hunter then Hunter.BuildAspectNames() end
         warn:Hide()
 
         -- professions: every class
@@ -2357,7 +2449,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         self:RegisterUnitEvent("UNIT_AURA", "player")
         self:RegisterEvent("PLAYER_ENTERING_WORLD")
 
-        if playerClass == "HUNTER" then
+        if Hunter then
             self:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
             self:RegisterEvent("BAG_UPDATE")
             self:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -2370,26 +2462,25 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         for _, e in ipairs({ "GUILD_ROSTER_UPDATE", "PLAYER_GUILD_UPDATE", "BAG_UPDATE_COOLDOWN",
                              "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION", "PLAYER_UPDATE_RESTING",
                              "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "QUEST_ACCEPTED",
-                             "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "BAG_UPDATE_DELAYED" }) do
+                             "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "BAG_UPDATE_DELAYED",
+                             "PLAYER_MONEY" }) do
             pcall(self.RegisterEvent, self, e) -- skip any this client doesn't have
         end
         pcall(ScanQuests)
-        fAmmo.scan()
+        if Hunter then Hunter.fAmmo.scan() end
         ApplyBar()
         RequestRoster(true)
         C_Timer.After(5, function() RequestRoster(true); pcall(ScanQuests); ApplyBar() end)
         C_Timer.NewTicker(60, function() RequestRoster(true) end)
-        C_Timer.NewTicker(1, function() UpdateHearth(); UpdatePing(); UpdateAmmo() end)
+        C_Timer.NewTicker(1, function()
+            UpdateHearth(); UpdatePing()
+            if Hunter then Hunter.UpdateAmmo() end
+        end)
         Print("loaded. Type |cffffff00/tony|r for settings.")
     elseif event == "SPELLS_CHANGED" then
-        BuildAspectNames()
+        if Hunter then Hunter.BuildAspectNames() end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        local spellId = select(2, ...) -- args: unit, castGUID, spellID
-        local name = spellId and SpellName(spellId)
-        if name and aspectNames[name] then
-            lastCast = { name = name, icon = SpellIcon(spellId), t = GetTime() }
-            AspectLog("cast " .. name .. " (" .. tostring(spellId) .. ")")
-        end
+        if Hunter then Hunter.OnSpellCast((select(2, ...))) end -- args: unit, castGUID, spellID
     end
     Update()
 end)
@@ -2397,6 +2488,7 @@ end)
 ------------------------------------------------------------
 -- Slash commands: /tony opens settings; /tony <cmd> still works
 ------------------------------------------------------------
+local HUNTER_CMDS = { aspect = true, combat = true, ammo = true, pet = true, cheetah = true, aspecticon = true }
 SLASH_TONYTOOLS1 = "/tony"
 SLASH_TONYTOOLS2 = "/tt"
 SLASH_TONYTOOLS3 = "/vicky"
@@ -2405,6 +2497,9 @@ SlashCmdList.TONYTOOLS = function(input)
     local rawArg = (input or ""):match("^%S*%s*(.-)$") or "" -- keeps capitals for todo text
     if cmd == "" then
         TogglePanel()
+        return
+    elseif HUNTER_CMDS[cmd] and not isHunter then
+        Print(("/tony %s is a hunter setting; this character is a %s."):format(cmd, playerClassName or "non-hunter"))
         return
     elseif cmd == "aspect" then
         db.aspect = not db.aspect
@@ -2416,12 +2511,18 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "pet" then
         db.pet = not db.pet
     elseif cmd == "buffs" then
-        Print(("combat=%s flashing=%s cheetah=%s pack=%s"):format(tostring(UnitAffectingCombat("player")),
-            tostring(flashing), tostring(cheetahName), tostring(packName)))
+        if Hunter then
+            local flashing, cheetahName, packName = Hunter.FlashState()
+            Print(("combat=%s flashing=%s cheetah=%s pack=%s"):format(tostring(UnitAffectingCombat("player")),
+                tostring(flashing), tostring(cheetahName), tostring(packName)))
+        else
+            Print("combat=" .. tostring(UnitAffectingCombat("player")))
+        end
         for i = 1, 40 do
             local name, _, spellId = BuffInfo("player", i)
             if not name then break end
-            print(("  %d: %s (id %s)%s"):format(i, name, tostring(spellId), aspectNames[name] and " [aspect]" or ""))
+            print(("  %d: %s (id %s)%s"):format(i, name, tostring(spellId),
+                Hunter and Hunter.IsAspect(name) and " [aspect]" or ""))
         end
         return
     elseif cmd == "cheetah" then
@@ -2508,7 +2609,8 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "lock" then
         db.locked = true; ApplyLock()
     else
-        Print("/tony opens settings. Also: aspect | combat | ammo [number] | pet | fed | rested | bar | xp | blizzxp | aspecticon [size] | cheetah | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+        Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | aspecticon [size] | cheetah | " or "")
+            .. "fed | rested | bar | xp | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end
