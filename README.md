@@ -28,7 +28,7 @@ Type `/tony` in game for settings.
   - **Durability:** overall and the most damaged item.
   - **Todo:** item count.
   - **Ping:** home (local) and world latency in ms, with a signal-bar icon.
-  - **Hearthstone:** cooldown. Click uses it.
+  - **Hearthstone:** icon only, lit when ready; greyed with a countdown while on cooldown. Click uses it.
   - **Right-click:** right-click anywhere on the bar for settings.
 - **XP bar:** thin bar under the data bar showing XP, rested XP, completed-quest XP and 20 ticks.
 - **Todo list:** opened from the minimap button.

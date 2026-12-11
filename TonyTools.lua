@@ -1878,8 +1878,11 @@ fHearth.ib.cd = CreateFrame("Cooldown", nil, fHearth.ib, "CooldownFrameTemplate"
 fHearth.ib.cd:SetAllPoints()
 if fHearth.ib.cd.SetHideCountdownNumbers then fHearth.ib.cd:SetHideCountdownNumbers(true) end
 SkinIcon(fHearth.ib, barMasque)
-local HEARTH_W = 8 + BAR_ICON + 6 + math.ceil(BAR_FONT_SIZE * 3) + 10 -- room for "59:59" or "Ready"
-fHearth:SetWidth(HEARTH_W)
+-- Ready: just the lit icon. On cooldown (or no Hearthstone): greyed icon, plus the timer.
+local HEARTH_W = 8 + BAR_ICON + 6 + math.ceil(BAR_FONT_SIZE * 3) + 10 -- icon with room for "59:59"
+local HEARTH_ICON_W = 8 + BAR_ICON + 10 -- icon only
+fHearth.wide = false -- true while the timer is showing
+fHearth:SetWidth(HEARTH_ICON_W)
 fHearth.div:Hide() -- the field before it draws the divider
 fHearth:Hide()
 fHearth.tip = function(self, tt)
@@ -1893,8 +1896,9 @@ local function UpdateHearth()
     if not db or not db.bar or not db.barHearth then return end
     local f = fHearth
     if ItemCount(HEARTH) == 0 then
-        f.text:SetText(C("9d9d9d", "No hearth"))
+        f.text:SetText(C("9d9d9d", "None"))
         f.ib.icon:SetDesaturated(true)
+        f.wide = true
         return
     end
     local start, dur = ItemCooldown(HEARTH)
@@ -1902,18 +1906,28 @@ local function UpdateHearth()
     if rem > 0 then
         f.text:SetText(C("ffa020", FormatTime(rem)))
         f.ib.icon:SetDesaturated(true)
+        f.wide = true
         if f.cdStart ~= start then
             f.cdStart = start
             f.ib.cd:SetCooldown(start, dur)
         end
     else
-        f.text:SetText(C("20ff20", "Ready"))
+        f.text:SetText("")
         f.ib.icon:SetDesaturated(false)
+        f.wide = false
         if f.cdStart then
             f.cdStart = nil
             if f.ib.cd.Clear then f.ib.cd:Clear() else f.ib.cd:SetCooldown(0, 0) end
         end
     end
+end
+
+-- Hearthstone refresh from the ticker and cooldown events: re-fit the bar when the timer
+-- appears or goes away
+local function TickHearth()
+    local was = fHearth.wide
+    UpdateHearth()
+    if fHearth.wide ~= was then RefreshBar() end
 end
 
 -- XP bar values
@@ -2014,7 +2028,8 @@ RefreshBar = function()
         total = total + w
         if i == #order and not hearth then f.div:Hide() else f.div:Show() end
     end
-    if hearth then total = total + HEARTH_W end
+    local hearthW = fHearth.wide and HEARTH_W or HEARTH_ICON_W
+    if hearth then total = total + hearthW end
     total = math.max(total, 40) + 2 * PAD -- room for the sloped ends
     bar:SetWidth(total)
 
@@ -2032,6 +2047,7 @@ RefreshBar = function()
         f:Show()
         x = x + f:GetWidth()
     end
+    fHearth:SetWidth(hearthW)
     fHearth:ClearAllPoints()
     fHearth:SetPoint("LEFT", UIParent, "TOP", -total / 2 + x, -BAR_H / 2)
     if hearth then fHearth:Show() else fHearth:Hide() end
@@ -2375,7 +2391,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         RefreshBar()
         return
     elseif event == "BAG_UPDATE_COOLDOWN" then
-        UpdateHearth()
+        TickHearth()
         return
     elseif event == "PLAYER_MONEY" then
         RefreshBar() -- the gold field changes width
@@ -2473,7 +2489,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         C_Timer.After(5, function() RequestRoster(true); pcall(ScanQuests); ApplyBar() end)
         C_Timer.NewTicker(60, function() RequestRoster(true) end)
         C_Timer.NewTicker(1, function()
-            UpdateHearth(); UpdatePing()
+            TickHearth(); UpdatePing()
             if Hunter then Hunter.UpdateAmmo() end
         end)
         Print("loaded. Type |cffffff00/tony|r for settings.")
