@@ -2,6 +2,10 @@
 
 Vickus's personal World of Warcraft addon for WoW Forever (interface 16001).
 
+![The data bar along the top of the screen, with the XP bar under it](screenshots/databar.png)
+
+![The settings window (/tony)](screenshots/settings.png)
+
 ## Install
 
 1. Download `TonyTools-x.y.z.zip` from the latest release:
@@ -36,9 +40,9 @@ ammo on the bar) only load on hunters.
   - **Ping:** home (local) and world latency in ms, with a signal-bar icon.
   - **Hearthstone:** icon only, lit when ready; greyed with a countdown while on cooldown. Click uses it.
   - **Right-click:** right-click anywhere on the bar for settings.
-- **XP bar:** thin bar under the data bar showing XP, rested XP, completed-quest XP and 20 ticks.
+- **XP bar:** thin bar under the data bar showing XP, rested XP, completed-quest XP and 20 ticks. At max level it shows the reputation you're watching instead (tick *Show as Experience Bar* on a faction in the Reputation tab), coloured by standing. Untick *XP bar under it* to hide it completely.
 - **Todo list:** opened from the minimap button.
-- **Masque support:** the bar icons and aspect icon can be skinned in Masque under *TonyTools*.
+- **Masque support (optional):** if you have [Masque](https://www.curseforge.com/wow/addons/masque) installed, the bar icons and aspect icon can be skinned in Masque under *TonyTools*. Without it, TonyTools uses its own simple icon style. Masque isn't included in the zip; install it separately if you want it.
 
 ## Commands
 
@@ -46,6 +50,7 @@ ammo on the bar) only load on hunters.
 /tony                 open settings
 /tony bar             toggle the data bar
 /tony xp              toggle the XP bar
+/tony rep             toggle showing reputation at max level
 /tony blizzxp         hide Blizzard's XP bar (showing it again needs /reload)
 /tony todo [text]     open the todo list, or add an item
 /tony fed             toggle the Well Fed warning

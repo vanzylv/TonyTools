@@ -2,6 +2,7 @@
 -- Hunter module (aspect, low ammo and pet warnings; aspect icon; ammo on the bar): hunters only
 -- Todo list, toggled from the minimap button
 -- Data bar along the top (guild, bags, gold, quests, professions, durability, todo, hearth) + XP bar
+-- (reputation bar at max level)
 -- Any class: fishing pole equipped in combat, Well Fed, Well Rested
 -- Settings, todo list and frame positions are saved per character (TonyToolsCharDB)
 -- /tony opens the settings window
@@ -24,7 +25,8 @@ local defaults = {
     barTodo          = true,
     barPing          = true,   -- home (local) and world latency
     barHearth        = true,
-    xpBar            = true,   -- thin XP bar under the data bar
+    xpBar            = true,   -- thin XP bar under the data bar (off hides it completely)
+    repAtMax         = true,   -- at max level the thin bar shows your watched reputation instead
     barPush          = true,   -- move the buffs down so the bar doesn't cover them
     hideBlizzXP      = false,  -- hide Blizzard's own XP bar
     minimap          = true,   -- show the minimap button (todo list)
@@ -1930,16 +1932,89 @@ local function TickHearth()
     if fHearth.wide ~= was then RefreshBar() end
 end
 
--- XP bar values
+-- Watched reputation (the faction you ticked "Show as experience bar" on).
+-- Returns { name, standing, min, max, value, paragon } or nil when nothing is watched.
+local STANDING_NAMES = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted" }
+local STANDING_COLOURS = {
+    { 0.80, 0.13, 0.13 }, { 1.00, 0.00, 0.00 }, { 0.93, 0.40, 0.13 }, { 1.00, 1.00, 0.00 },
+    { 0.00, 0.80, 0.00 }, { 0.00, 0.70, 0.40 }, { 0.00, 0.60, 0.80 }, { 0.60, 0.30, 1.00 },
+}
+local function WatchedRep()
+    if C_Reputation and C_Reputation.GetWatchedFactionData then
+        local ok, d = pcall(C_Reputation.GetWatchedFactionData)
+        if ok and d and d.name then
+            return { name = d.name, standing = d.reaction, min = d.currentReactionThreshold or 0,
+                     max = d.nextReactionThreshold or 0, value = d.currentStanding or 0 }
+        end
+    end
+    if GetWatchedFactionInfo then
+        local name, standing, min, max, value = GetWatchedFactionInfo()
+        if name then return { name = name, standing = standing, min = min or 0, max = max or 0, value = value or 0 } end
+    end
+end
+
+local function StandingName(id)
+    return (id and _G["FACTION_STANDING_LABEL" .. id]) or STANDING_NAMES[id or 4] or "?"
+end
+
+local function StandingColour(id)
+    local c = FACTION_BAR_COLORS and id and FACTION_BAR_COLORS[id]
+    if c then return c.r, c.g, c.b end
+    c = STANDING_COLOURS[id or 4] or STANDING_COLOURS[4]
+    return c[1], c[2], c[3]
+end
+
+-- What the thin bar under the data bar shows: "xp", "rep", or nil (hidden)
+local function StripMode()
+    if not db or not db.bar or not db.xpBar then return nil end
+    if not AtMaxLevel() then return "xp" end
+    if db.repAtMax and WatchedRep() then return "rep" end
+    return nil
+end
+
+-- Reputation bar fill (a layer of its own so it gets the standing's colour)
+local repFill = xp:CreateTexture(nil, "ARTWORK", nil, 2)
+repFill:SetPoint("TOPLEFT"); repFill:SetPoint("BOTTOMLEFT")
+repFill:SetWidth(1)
+repFill:Hide()
+local repStanding -- standing the fill was last coloured for
+
+-- XP bar values (or reputation at max level)
 local function UpdateXP()
-    if not db or not db.bar or not db.xpBar or AtMaxLevel() then xp:Hide() return end
+    local mode = StripMode()
+    if not mode then xp:Hide() return end
     xp:Show()
+    local w = xp:GetWidth() - 2 * XP_H -- straight middle part of the strip
+    if w <= 0 then return end
+    for i, t in ipairs(xpTicks) do
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", xp, "TOPLEFT", XP_H + w * i / 20, 0)
+        t:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", XP_H + w * i / 20, 0)
+    end
+    if mode == "rep" then
+        xpFill:Hide(); xpRested:Hide(); xpQuest:Hide()
+        local r = WatchedRep()
+        local span = r.max - r.min
+        local frac = span > 0 and math.max(0, math.min(1, (r.value - r.min) / span)) or 1 -- Exalted: full
+        if repStanding ~= r.standing then
+            repStanding = r.standing
+            local cr, cg, cb = StandingColour(r.standing)
+            Gradient(repFill, cr * 0.6, cg * 0.6, cb * 0.6, 1, cr, cg, cb, 1)
+        end
+        local px = frac * w
+        if px < 1 then repFill:Hide() return end
+        repFill:ClearAllPoints()
+        repFill:SetPoint("TOPLEFT", xp, "TOPLEFT", XP_H, 0)
+        repFill:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", XP_H, 0)
+        repFill:SetWidth(px)
+        repFill:Show()
+        return
+    end
+    repFill:Hide()
     local cur, max = UnitXP("player"), UnitXPMax("player")
     if not max or max == 0 then return end
     local rested = GetXPExhaustion and GetXPExhaustion() or 0
     local quest = questCache.xp or 0
-    local w = xp:GetWidth() - 2 * XP_H -- straight middle part of the strip
-    if w <= 0 then return end
     local function Set(tex, from, to)
         from, to = math.min(from, max), math.min(to, max)
         local px = (to - from) / max * w
@@ -1953,11 +2028,6 @@ local function UpdateXP()
     Set(xpFill, 0, cur)
     Set(xpRested, cur, cur + rested)
     Set(xpQuest, cur, cur + quest)
-    for i, t in ipairs(xpTicks) do
-        t:ClearAllPoints()
-        t:SetPoint("TOPLEFT", xp, "TOPLEFT", XP_H + w * i / 20, 0)
-        t:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", XP_H + w * i / 20, 0)
-    end
 end
 
 xp:SetScript("OnSizeChanged", function() UpdateXP() end)
@@ -1965,6 +2035,25 @@ xp:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_NONE")
     GameTooltip:ClearAllPoints()
     GameTooltip:SetPoint("TOP", self, "BOTTOM", 0, -4)
+    if StripMode() == "rep" then
+        local r = WatchedRep()
+        local cr, cg, cb = StandingColour(r.standing)
+        local span = r.max - r.min
+        GameTooltip:AddDoubleLine(r.name, StandingName(r.standing), 0.67, 0.83, 0.45, cr, cg, cb)
+        if span > 0 then
+            local have = r.value - r.min
+            GameTooltip:AddDoubleLine("Progress", ("%s / %s  (%.1f%%)"):format(Short(have), Short(span), have / span * 100),
+                1, 1, 1, 1, 1, 1)
+            local nextName = r.standing and r.standing < 8 and StandingName(r.standing + 1)
+            if nextName then
+                GameTooltip:AddDoubleLine("To " .. nextName, Short(r.max - r.value), 1, 1, 1, 1, 1, 1)
+            end
+        end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Pick the faction in the Reputation tab: \"Show as Experience Bar\"", 0.6, 0.6, 0.6)
+        GameTooltip:Show()
+        return
+    end
     local cur, max = UnitXP("player"), UnitXPMax("player")
     local rested = GetXPExhaustion and GetXPExhaustion() or 0
     local q = questCache
@@ -2060,7 +2149,7 @@ local function RoomFor(frame, on)
     if not frame or not frame.GetPoint then return end
     local p, rel, rp, x, y = frame:GetPoint(1)
     if not p then return end
-    local room = BAR_H + ((db.xpBar and not AtMaxLevel()) and XP_H or 0)
+    local room = BAR_H + (StripMode() and XP_H or 0)
     if on then
         if (rel == nil or rel == UIParent) and p:find("TOP") then
             local base = shifted[frame]
@@ -2192,7 +2281,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(620, 548)
+panel:SetSize(620, 576)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -2300,7 +2389,8 @@ Check("barDurability", "Durability", 24)
 Check("barTodo", "Todo count", 24)
 Check("barPing", "Ping (home / world)", 24)
 Check("barHearth", "Hearthstone cooldown", 24)
-Check("xpBar", "XP bar under it", 24)
+Check("xpBar", "XP bar under it (untick to hide it)", 24)
+Check("repAtMax", "At max level: show reputation", 48)
 Check("barPush", "Move my buffs down to make room", 24)
 Check("hideBlizzXP", "Hide Blizzard's XP bar (/reload to undo)")
 
@@ -2337,6 +2427,7 @@ local function RefreshPanel()
             if db.bar then cb:Enable() else cb:Disable() end
         end
     end
+    if db.bar and db.xpBar then checks.repAtMax:Enable() else checks.repAtMax:Disable() end
     lockBtn:SetText(db.locked and "Move displays" or "Lock displays")
 end
 
@@ -2398,6 +2489,12 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         return
     elseif event == "PLAYER_XP_UPDATE" or event == "UPDATE_EXHAUSTION" or event == "PLAYER_UPDATE_RESTING" then
         UpdateXP()
+        return
+    elseif event == "UPDATE_FACTION" then
+        -- reputation changed, or a different faction is watched (the bar may appear or go)
+        local was = xp:IsShown()
+        UpdateXP()
+        if xp:IsShown() ~= was then MakeRoom() end
         return
     elseif event == "QUEST_LOG_UPDATE" or event == "QUEST_TURNED_IN" or event == "QUEST_ACCEPTED" then
         -- the quest log fires this a lot; scan at most twice a second
@@ -2476,7 +2573,7 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
         end
         -- data bar: every class
         for _, e in ipairs({ "GUILD_ROSTER_UPDATE", "PLAYER_GUILD_UPDATE", "BAG_UPDATE_COOLDOWN",
-                             "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION", "PLAYER_UPDATE_RESTING",
+                             "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION", "PLAYER_UPDATE_RESTING", "UPDATE_FACTION",
                              "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "QUEST_ACCEPTED",
                              "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "BAG_UPDATE_DELAYED",
                              "PLAYER_MONEY" }) do
@@ -2576,6 +2673,10 @@ SlashCmdList.TONYTOOLS = function(input)
         db.xpBar = not db.xpBar
         ApplyBar()
         Print("XP bar " .. (db.xpBar and "on" or "off"))
+    elseif cmd == "rep" then
+        db.repAtMax = not db.repAtMax
+        ApplyBar()
+        Print("reputation bar at max level " .. (db.repAtMax and "on" or "off"))
     elseif cmd == "fed" then
         db.wellFed = not db.wellFed
         Print("Well Fed warning " .. (db.wellFed and "on" or "off"))
@@ -2626,7 +2727,7 @@ SlashCmdList.TONYTOOLS = function(input)
         db.locked = true; ApplyLock()
     else
         Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | aspecticon [size] | cheetah | " or "")
-            .. "fed | rested | bar | xp | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+            .. "fed | rested | bar | xp | rep | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end
