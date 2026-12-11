@@ -42,7 +42,30 @@ ammo on the bar) only load on hunters.
   - **Right-click:** right-click anywhere on the bar for settings.
 - **XP bar:** thin bar under the data bar showing XP, rested XP, completed-quest XP and 20 ticks. At max level it shows the reputation you're watching instead (tick *Show as Experience Bar* on a faction in the Reputation tab), coloured by standing. Untick *XP bar under it* to hide it completely.
 - **Todo list:** opened from the minimap button.
-- **Masque support (optional):** if you have [Masque](https://www.curseforge.com/wow/addons/masque) installed, the bar icons and aspect icon can be skinned in Masque under *TonyTools*. Without it, TonyTools uses its own simple icon style. Masque isn't included in the zip; install it separately if you want it.
+- **Masque support (optional):** skin the bar and aspect icons to match the rest of your UI. See [Masque support](#masque-support) below.
+
+## Masque support
+
+TonyTools works with [Masque](https://www.curseforge.com/wow/addons/masque), the addon that reskins action buttons and icons. Masque is optional, and it isn't included in the TonyTools zip. Install it separately (plus any skin packs you like) if you want it.
+
+The same data bar with two different Masque skins:
+
+![Data bar with a square Masque skin](screenshots/databar.png)
+
+![Data bar with a round Masque skin](screenshots/databar-round.png)
+
+**How to change the look**
+
+1. Install Masque and, if you want more than its built-in skins, a skin pack from CurseForge.
+2. In game, type `/masque` (or open *Options > AddOns > Masque*).
+3. Open **TonyTools**. It has two groups you can skin separately:
+   - **Data Bar**: every icon on the top bar, the Hearthstone included.
+   - **Aspect Icon** (hunters): the movable aspect icon.
+4. Pick a skin for each group. Masque also lets you change the backdrop, gloss and colours.
+
+**Without Masque**, TonyTools gives the icons its own plain look: cropped icons with a thin black border. Everything else works the same.
+
+The settings window (`/tony`) shows a line at the bottom saying whether Masque was found.
 
 ## Commands
 
