@@ -140,7 +140,7 @@ end)
 -- Field icons are skinned by Masque (group "TonyTools > Data Bar") like Bartender.
 ------------------------------------------------------------
 local Masque = LibStub and LibStub("Masque", true)
-local BAR_H, XP_H = 26, 6
+local BAR_H, XP_H = 26, 8
 local BAR_ICON, BAR_FONT_SIZE = 20, 14 -- icon size and text size on the bar and its drop-down
 local BAR_FONT = "Fonts\\ARIALN.TTF"
 local RefreshBar -- defined with the bar fields further down
@@ -272,7 +272,9 @@ local function SkinIcon(ib, group)
     end
 end
 
--- XP bar: current XP, rested (behind) and completed-quest XP (on top), 20 bubble ticks
+-- XP bar, left to right: XP you have (purple), XP from completed quests waiting to be handed in
+-- (gold), then rested XP (blue) after that. Each part gets its own stretch of the bar, with a light
+-- line at the end of each so the edges are easy to see. 20 bubble ticks.
 local xp = CreateFrame("Frame", "TonyToolsXPBar", bar)
 xp:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", PAD, 0)
 xp:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", -PAD, 0)
@@ -297,13 +299,19 @@ local function XPLayer(sub, r, g, b, a)
     local t = xp:CreateTexture(nil, "ARTWORK", nil, sub)
     t:SetPoint("TOPLEFT"); t:SetPoint("BOTTOMLEFT")
     t:SetWidth(1)
-    Gradient(t, r * 0.6, g * 0.6, b * 0.6, a, r, g, b, a)
+    Gradient(t, r * 0.72, g * 0.72, b * 0.72, a, r, g, b, a)
     t:Hide()
+    -- light line marking where this part ends
+    local cap = xp:CreateTexture(nil, "OVERLAY", nil, 2)
+    cap:SetWidth(1)
+    cap:SetColorTexture(math.min(1, r + 0.45), math.min(1, g + 0.45), math.min(1, b + 0.45), 1)
+    cap:Hide()
+    t.cap = cap
     return t
 end
-local xpRested = XPLayer(1, 0.30, 0.55, 1.00, 0.45) -- light blue, behind
-local xpFill   = XPLayer(2, 0.62, 0.25, 0.85, 1.00) -- purple: XP you have
-local xpQuest  = XPLayer(3, 1.00, 0.78, 0.15, 0.95) -- gold: completed quests not handed in
+local xpFill   = XPLayer(1, 0.66, 0.30, 0.95, 1.00) -- purple: XP you have
+local xpQuest  = XPLayer(2, 1.00, 0.76, 0.05, 1.00) -- gold: completed quests not handed in
+local xpRested = XPLayer(3, 0.20, 0.62, 1.00, 0.95) -- blue: rested XP
 
 local xpTicks = {}
 for i = 1, 19 do
@@ -311,7 +319,7 @@ for i = 1, 19 do
     t:SetWidth(1)
     t:SetPoint("TOP", xp, "TOP")
     t:SetPoint("BOTTOM", xp, "BOTTOM")
-    t:SetColorTexture(0, 0, 0, 0.55)
+    t:SetColorTexture(0, 0, 0, 0.4)
     xpTicks[i] = t
 end
 
@@ -1994,7 +2002,7 @@ local function UpdateXP()
         t:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", XP_H + w * i / 20, 0)
     end
     if mode == "rep" then
-        xpFill:Hide(); xpRested:Hide(); xpQuest:Hide()
+        for _, t in ipairs({ xpFill, xpRested, xpQuest }) do t:Hide(); t.cap:Hide() end
         local r = WatchedRep()
         local span = r.max - r.min
         local frac = span > 0 and math.max(0, math.min(1, (r.value - r.min) / span)) or 1 -- Exalted: full
@@ -2020,16 +2028,27 @@ local function UpdateXP()
     local function Set(tex, from, to)
         from, to = math.min(from, max), math.min(to, max)
         local px = (to - from) / max * w
-        if px < 1 then tex:Hide() return end
+        if px < 1 then tex:Hide(); tex.cap:Hide() return end
+        local x0 = XP_H + from / max * w
         tex:ClearAllPoints()
-        tex:SetPoint("TOPLEFT", xp, "TOPLEFT", XP_H + from / max * w, 0)
-        tex:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", XP_H + from / max * w, 0)
+        tex:SetPoint("TOPLEFT", xp, "TOPLEFT", x0, 0)
+        tex:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", x0, 0)
         tex:SetWidth(px)
         tex:Show()
+        -- end line, unless the part runs to the end of the bar
+        if to < max and px >= 3 then
+            tex.cap:ClearAllPoints()
+            tex.cap:SetPoint("TOPLEFT", xp, "TOPLEFT", x0 + px - 1, 0)
+            tex.cap:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", x0 + px - 1, 0)
+            tex.cap:Show()
+        else
+            tex.cap:Hide()
+        end
     end
+    -- side by side: XP, then quest XP to hand in, then rested after that
     Set(xpFill, 0, cur)
-    Set(xpRested, cur, cur + rested)
     Set(xpQuest, cur, cur + quest)
+    Set(xpRested, cur + quest, cur + quest + rested)
 end
 
 xp:SetScript("OnSizeChanged", function() UpdateXP() end)
@@ -2062,14 +2081,16 @@ xp:SetScript("OnEnter", function(self)
     GameTooltip:AddDoubleLine("Level " .. UnitLevel("player"), ("%s / %s  (%.1f%%)"):format(Short(cur), Short(max), cur / max * 100),
         0.67, 0.83, 0.45, 1, 1, 1)
     GameTooltip:AddDoubleLine("To level", Short(max - cur), 1, 1, 1, 1, 1, 1)
-    GameTooltip:AddDoubleLine("|cff9e40d9XP|r", Short(cur), 1, 1, 1, 1, 1, 1)
-    GameTooltip:AddDoubleLine("|cff4d8cffRested|r", rested > 0 and ("%s  (%.0f%% of level)"):format(Short(rested), rested / max * 100) or "none",
+    GameTooltip:AddDoubleLine("|cffa84df2XP|r", Short(cur), 1, 1, 1, 1, 1, 1)
+    GameTooltip:AddDoubleLine("|cff339effRested|r", rested > 0 and ("%s  (%.0f%% of level)"):format(Short(rested), rested / max * 100) or "none",
         1, 1, 1, 1, 1, 1)
-    GameTooltip:AddDoubleLine("|cffffc826Completed quests|r", q.done > 0 and ("%s from %d quest%s"):format(Short(q.xp), q.done, q.done == 1 and "" or "s") or "none",
+    GameTooltip:AddDoubleLine("|cffffc20dCompleted quests|r", q.done > 0 and ("%s from %d quest%s"):format(Short(q.xp), q.done, q.done == 1 and "" or "s") or "none",
         1, 1, 1, 1, 1, 1)
     if q.xp > 0 and cur + q.xp >= max then
         GameTooltip:AddLine("Handing in your quests will level you up!", 0.2, 1, 0.2)
     end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Bar: |cffa84df2XP|r, then |cffffc20dquests to hand in|r, then |cff339effrested|r", 0.7, 0.7, 0.7)
     GameTooltip:Show()
 end)
 xp:SetScript("OnLeave", function() GameTooltip:Hide() end)

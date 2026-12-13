@@ -41,7 +41,7 @@ ammo on the bar) only load on hunters.
   - **Ping:** home (local) and world latency in ms, with a signal-bar icon.
   - **Hearthstone:** icon only, lit when ready; greyed with a countdown while on cooldown. Click uses it.
   - **Right-click:** right-click anywhere on the bar for settings.
-- **XP bar:** thin bar under the data bar showing XP, rested XP, completed-quest XP and 20 ticks. At max level it shows the reputation you're watching instead (tick *Show as Experience Bar* on a faction in the Reputation tab), coloured by standing. Untick *XP bar under it* to hide it completely.
+- **XP bar:** thin bar under the data bar with 20 ticks. Left to right: your XP (purple), XP from completed quests waiting to be handed in (gold), then your rested XP (blue), each with a light line where it ends. At max level it shows the reputation you're watching instead (tick *Show as Experience Bar* on a faction in the Reputation tab), coloured by standing. Untick *XP bar under it* to hide it completely.
 - **Todo list:** opened from the minimap button.
 - **Masque support (optional):** skin the bar and aspect icons to match the rest of your UI. See [Masque support](#masque-support) below.
 
