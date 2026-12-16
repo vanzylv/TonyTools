@@ -661,7 +661,7 @@ end
 ------------------------------------------------------------
 -- Todo list (toggled from the minimap button)
 ------------------------------------------------------------
-local ROW_H, TODO_W = 22, 280
+local ROW_H, TODO_W = 22, 300
 local todoRows = {}
 
 local todo = CreateFrame("Frame", "TonyToolsTodo", UIParent, "BasicFrameTemplateWithInset")
@@ -711,20 +711,57 @@ local function RemoveTodo(i)
     RefreshTodo()
 end
 
+-- Move item i up (dir -1) or down (dir 1). With toTheEnd, all the way to the top or bottom.
+local function MoveTodo(i, dir, toTheEnd)
+    local list = db.todos
+    local j = toTheEnd and (dir < 0 and 1 or #list) or i + dir
+    if j < 1 or j > #list or j == i then return end
+    local item = table.remove(list, i)
+    table.insert(list, j, item)
+    RefreshTodo()
+end
+
+-- Small round arrow button for moving an item; dir -1 is up, 1 is down
+local function ArrowButton(row, dir)
+    local b = CreateFrame("Button", nil, todo)
+    b:SetSize(18, 18)
+    local base = "Interface\\ChatFrame\\UI-ChatIcon-Scroll" .. (dir < 0 and "Up" or "Down")
+    b:SetNormalTexture(base .. "-Up")
+    b:SetPushedTexture(base .. "-Down")
+    b:SetDisabledTexture(base .. "-Disabled")
+    b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+    b:SetScript("OnClick", function()
+        MoveTodo(row.index, dir, IsShiftKeyDown())
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(dir < 0 and "Move up" or "Move down", 1, 1, 1)
+        GameTooltip:AddLine(dir < 0 and "Shift-click: move to the top" or "Shift-click: move to the bottom", 0.7, 0.7, 0.7)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return b
+end
+
 local function GetRow(i)
     local row = todoRows[i]
     if row then return row end
     row = CreateFrame("CheckButton", nil, todo, "UICheckButtonTemplate")
     row:SetSize(24, 24)
     row:SetPoint("TOPLEFT", 12, -28 - (i - 1) * ROW_H)
+    -- up/down arrows at the right-hand end of the row
+    row.down = ArrowButton(row, 1)
+    row.down:SetPoint("RIGHT", todo, "TOPRIGHT", -12, -28 - (i - 1) * ROW_H - 12)
+    row.up = ArrowButton(row, -1)
+    row.up:SetPoint("RIGHT", row.down, "LEFT", -1, 0)
     row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     row.text:SetPoint("LEFT", row, "RIGHT", 2, 0)
-    row.text:SetWidth(TODO_W - 60)
+    row.text:SetWidth(TODO_W - 60 - 40)
     row.text:SetJustifyH("LEFT")
     row.text:SetWordWrap(false)
     row:SetScript("OnClick", function(self)
         -- tick it, then let it vanish a moment later
-        self:Disable()
+        self:Disable(); self.up:Disable(); self.down:Disable()
         self.text:SetText("|cff20ff20" .. (db.todos[self.index] or "") .. "|r")
         C_Timer.After(0.35, function() RemoveTodo(self.index) end)
     end)
@@ -743,8 +780,12 @@ RefreshTodo = function()
             row:Enable()
             row.text:SetText(db.todos[i])
             row:Show()
+            row.up:Show(); row.down:Show()
+            if i > 1 then row.up:Enable() else row.up:Disable() end
+            if i < n then row.down:Enable() else row.down:Disable() end
         else
             row:Hide()
+            row.up:Hide(); row.down:Hide()
         end
     end
     if n == 0 then todoEmpty:Show() else todoEmpty:Hide() end

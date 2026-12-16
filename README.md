@@ -42,7 +42,7 @@ ammo on the bar) only load on hunters.
   - **Hearthstone:** icon only, lit when ready; greyed with a countdown while on cooldown. Click uses it.
   - **Right-click:** right-click anywhere on the bar for settings.
 - **XP bar:** thin bar under the data bar with 20 ticks. Left to right: your XP (purple), XP from completed quests waiting to be handed in (gold), then your rested XP (blue), each with a light line where it ends. At max level it shows the reputation you're watching instead (tick *Show as Experience Bar* on a faction in the Reputation tab), coloured by standing. Untick *XP bar under it* to hide it completely.
-- **Todo list:** opened from the minimap button.
+- **Todo list:** opened from the minimap button. Tick an item to clear it. Use the up and down arrows on each item to put the list in priority order; shift-click an arrow to send an item straight to the top or bottom.
 - **Masque support (optional):** skin the bar and aspect icons to match the rest of your UI. See [Masque support](#masque-support) below.
 
 ## Masque support
