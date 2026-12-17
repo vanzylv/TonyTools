@@ -2403,7 +2403,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(620, 698)
+panel:SetSize(660, 698)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -2425,7 +2425,8 @@ title:SetText("|cffabd473TonyTools|r")
 
 local checks = {}
 local y = -36
-local colX = 0 -- 0 for the left column, 310 for the right
+local colX = 0 -- 0 for the left column, RIGHT_X for the right
+local RIGHT_X = 330
 
 local function Header(text)
     local h = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -2434,13 +2435,29 @@ local function Header(text)
     y = y - 22
 end
 
-local function Check(key, label, indent)
+-- A tick box with its label. tip (optional) shows when you hover it. The label is cut short
+-- with "..." if it would run past its column, so text never spills out of the window.
+local function Check(key, label, indent, tip)
     local cb = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
     cb:SetSize(26, 26)
-    cb:SetPoint("TOPLEFT", 16 + colX + (indent or 0), y)
+    local left = 16 + colX + (indent or 0)
+    cb:SetPoint("TOPLEFT", left, y)
     local t = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     t:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+    local stop = colX == 0 and (RIGHT_X - 6) or (panel:GetWidth() - 14) -- the column's right edge
+    t:SetWidth(stop - (left + 30))
+    t:SetJustifyH("LEFT")
+    t:SetWordWrap(false)
     t:SetText(label)
+    if tip then
+        cb:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(label, 1, 1, 1)
+            GameTooltip:AddLine(tip, 0.8, 0.8, 0.8, true)
+            GameTooltip:Show()
+        end)
+        cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
     cb:SetScript("OnClick", function(self)
         db[key] = self:GetChecked() and true or false
         Update(); UpdateProfs(); ApplyMinimap(); ApplyBar()
@@ -2491,10 +2508,11 @@ end
 
 Header("General")
 Check("sound", "Play sounds for warnings and training")
-Check("fishing", "Warn if fishing pole equipped in combat")
+Check("fishing", "Warn: fishing pole in combat", nil, "Warns when a fight starts with a fishing pole equipped.")
 Check("wellFed", "Warn when not Well Fed")
 Check("wellFedCombatOnly", "Only in combat", 24)
-Check("wellRested", "Warn when not Well Rested (sleeping bag, until max level)")
+Check("wellRested", "Warn when not Well Rested", nil,
+    "The Cozy Sleeping Bag's XP buff (up to 3 stacks). Only when the bag is in your bags; stops at max level.")
 Check("minimap", "Show minimap button (todo list)")
 
 local SyncScaleSlider -- used by the panel refresh
@@ -2555,7 +2573,7 @@ end
 y = y - 56
 
 -- right column
-colX, y = 310, -36
+colX, y = RIGHT_X, -36
 Header("Data bar (top of screen)")
 Check("bar", "Show the data bar")
 Check("barGuild", "Guild members online", 24)
@@ -2563,16 +2581,17 @@ Check("barBags", "Free bag slots", 24)
 Check("barGold", "Gold", 24)
 if isHunter then Check("barAmmo", "Ammo count", 24) end
 Check("barQuests", "Quest count", 24)
-Check("profs", "Professions (hidden once all are 300)", 24)
+Check("profs", "Professions (hover to list)", 24, "Hidden once every profession is at 300.")
 Check("barDurability", "Durability", 24)
 Check("barTodo", "Todo count", 24)
 Check("barPing", "Ping (home / world)", 24)
 Check("barHearth", "Hearthstone cooldown", 24)
-Check("xpBar", "Show the XP / reputation bar under it", 24)
-Check("repAtMax", "At max level: show reputation (else hide)", 48)
+Check("xpBar", "XP / reputation bar under it", 24, "Untick to turn the thin bar off completely.")
+Check("repAtMax", "Reputation at max level", 48,
+    "At max level the bar shows the reputation you watch (Reputation tab: Show as Experience Bar). Untick to hide it at max level.")
 Check("barBorder", "Border round the bar", 24)
 Check("barPush", "Move my buffs down to make room", 24)
-Check("hideBlizzXP", "Hide Blizzard's XP bar (/reload to undo)")
+Check("hideBlizzXP", "Hide Blizzard's XP bar", nil, "Untick and /reload to bring it back.")
 
 -- Colours: background and border swatches that open the game's colour picker.
 -- UpdateSwatches and SetColour are used by the panel refresh and /tony colour / bordercolour.
