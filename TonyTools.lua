@@ -537,6 +537,26 @@ local function FedState()
     if ok then return res end
 end
 
+-- Highest level a character can reach on this realm. Asks the game, most specific first:
+-- the cap for the account's expansion (newer clients), then the client's max level, then 60.
+local function MaxLevel()
+    for _, get in ipairs({
+        function() return GetMaxLevelForPlayerExpansion and GetMaxLevelForPlayerExpansion() end,
+        function() return GetMaxPlayerLevel and GetMaxPlayerLevel() end,
+        function() return MAX_PLAYER_LEVEL end,
+    }) do
+        local ok, v = pcall(get)
+        v = ok and tonumber(v)
+        if v and v > 0 then return v end
+    end
+    return 60
+end
+
+-- True at max level. Used by the XP bar (switches to reputation) and the Well Rested warning (stops).
+local function AtMaxLevel()
+    return (UnitLevel("player") or 0) >= MaxLevel()
+end
+
 -- Well Rested check (any class): the XP buff from the Cozy Sleeping Bag (1% per stack, up to 3).
 -- Guides spell it "Well Rested" and "Well-Rested", so compare letters only. A timed buff only,
 -- so a permanent aura with the same name (e.g. the Legacy perk) never counts.
@@ -637,11 +657,10 @@ Update = function()
         and FedState() == "hungry" then
         msgs[#msgs + 1] = "|cffffa020NOT WELL FED|r"
     end
-    -- any class: sleeping bag XP buff missing or under 3 stacks (only if you carry the bag
-    -- and aren't max level)
+    -- any class: sleeping bag XP buff missing or under 3 stacks (only if you carry the bag).
+    -- The buff only adds XP, so it's no use at max level and the warning stops there.
     if db.wellRested and not ShouldSuppress() and not UnitAffectingCombat("player")
-        and UnitLevel("player") < ((GetMaxPlayerLevel and GetMaxPlayerLevel()) or 60)
-        and CarriesSleepingBag() then
+        and not AtMaxLevel() and CarriesSleepingBag() then
         local stacks = RestedStacks()
         if stacks == 0 then
             msgs[#msgs + 1] = "|cff60b0ffNOT WELL RESTED|r |cffc0c0c0(sleeping bag)|r"
@@ -1028,10 +1047,6 @@ local function ItemCount(id)
     return GetItemCount and GetItemCount(id) or 0
 end
 
-local function AtMaxLevel()
-    local max = (GetMaxPlayerLevel and GetMaxPlayerLevel()) or MAX_PLAYER_LEVEL or 60
-    return UnitLevel("player") >= max
-end
 
 ------------------------------------------------------------
 -- Tooltip and click wiring
@@ -2470,7 +2485,7 @@ Check("sound", "Play sounds for warnings and training")
 Check("fishing", "Warn if fishing pole equipped in combat")
 Check("wellFed", "Warn when not Well Fed")
 Check("wellFedCombatOnly", "Only in combat", 24)
-Check("wellRested", "Warn when not Well Rested (sleeping bag)")
+Check("wellRested", "Warn when not Well Rested (sleeping bag, until max level)")
 Check("minimap", "Show minimap button (todo list)")
 
 -- Scale slider: 50% to 150% in steps of 5. Mouse wheel works too.
@@ -2842,9 +2857,10 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "rested" then
         db.wellRested = not db.wellRested
         bagScanned = false
-        Print(("Well Rested warning %s (sleeping bag %s, buff stacks %s)"):format(
+        Print(("Well Rested warning %s (sleeping bag %s, buff stacks %s, level %d of %d%s)"):format(
             db.wellRested and "on" or "off", CarriesSleepingBag() and "found" or "not in bags",
-            tostring(RestedStacks())))
+            tostring(RestedStacks()), UnitLevel("player") or 0, MaxLevel(),
+            AtMaxLevel() and ": max level, so it stays quiet" or ""))
     elseif cmd == "fishing" then
         db.fishing = not db.fishing
         Print("fishing pole warning " .. (db.fishing and "on" or "off"))
