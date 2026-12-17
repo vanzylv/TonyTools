@@ -473,6 +473,17 @@ local function UpdateProfs(levelOverride)
 end
 
 local profList = {} -- shared with the data bar
+local PROF_CAP = 300 -- highest skill a profession can reach
+
+-- True when the character has professions and every one of them is at 300.
+-- The professions field then has nothing left to say and leaves the bar.
+local function AllProfsMaxed()
+    if #profList == 0 then return false end
+    for _, p in ipairs(profList) do
+        if (p.rank or 0) < PROF_CAP then return false end
+    end
+    return true
+end
 UpdateProfsInner = function(levelOverride)
     wipe(profList)
     if not db.profs then RefreshBar() return end
@@ -2159,7 +2170,7 @@ RefreshBar = function()
     local fAmmo = Hunter and Hunter.fAmmo -- hunters only
     if fAmmo then Add(fAmmo, db.barAmmo and fAmmo.wanted()) end
     Add(fQuests, db.barQuests)
-    Add(fProfs, db.profs)
+    Add(fProfs, db.profs and not AllProfsMaxed()) -- hidden once every profession is at 300
     Add(fDur, db.barDurability and GetDurability() ~= nil)
     Add(fTodo, db.barTodo)
     Add(fPing, db.barPing)
@@ -2519,7 +2530,7 @@ Check("barBags", "Free bag slots", 24)
 Check("barGold", "Gold", 24)
 if isHunter then Check("barAmmo", "Ammo count", 24) end
 Check("barQuests", "Quest count", 24)
-Check("profs", "Professions (hover to list them)", 24)
+Check("profs", "Professions (hidden once all are 300)", 24)
 Check("barDurability", "Durability", 24)
 Check("barTodo", "Todo count", 24)
 Check("barPing", "Ping (home / world)", 24)

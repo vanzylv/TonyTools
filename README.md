@@ -35,7 +35,7 @@ ammo on the bar) only load on hunters.
   - **Gold:** money carried. The tooltip shows the exact amount and the change this session.
   - **Ammo (hunters):** total of your equipped ammo across all bags (orange/red near your low-ammo threshold), plus `+N` for other ammo you carry.
   - **Quests:** quest count out of the cap, plus how many are complete (the tooltip lists them with their XP).
-  - **Professions:** one stacked field. Hover it to drop down the list, and click a profession to open its window.
+  - **Professions:** one stacked field. Hover it to drop down the list, and click a profession to open its window. Once every profession (First Aid, Cooking and Fishing included) is at 300, the field leaves the bar.
   - **Durability:** overall and the most damaged item.
   - **Todo:** item count.
   - **Ping:** home (local) and world latency in ms, with a signal-bar icon.
