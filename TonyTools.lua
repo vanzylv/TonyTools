@@ -160,46 +160,24 @@ bar:SetSize(200, BAR_H) -- width grows with the fields (RefreshBar)
 bar:SetFrameStrata("MEDIUM")
 bar:Hide()
 
--- Shape: a tab hanging from the top of the screen whose ends slope in at 45 degrees.
--- The middle is one gradient texture; each sloped end is BAR_H one-pixel slices that get
--- shorter towards the edge, with a green pixel at the foot of each so the underline runs
--- up the slope. The XP strip below continues the same slope.
+-- Shape: a plain rectangle hanging from the top of the screen, square at both ends, with a
+-- thin green underline. The XP strip below runs the full width of the bar.
 local ACCENT = { 0.67, 0.83, 0.45, 0.6 }
-local PAD = BAR_H -- horizontal space taken by each sloped end
+local PAD = 8 -- space between the bar's ends and the first/last field
 do
     local BG_TOP    = { 0.12, 0.12, 0.14, 0.92 }
     local BG_BOTTOM = { 0.03, 0.03, 0.04, 0.92 }
 
     local barBg = bar:CreateTexture(nil, "BACKGROUND")
-    barBg:SetPoint("TOPLEFT", PAD, 0)
-    barBg:SetPoint("BOTTOMRIGHT", -PAD, 0)
+    barBg:SetAllPoints()
     Gradient(barBg, BG_BOTTOM[1], BG_BOTTOM[2], BG_BOTTOM[3], BG_BOTTOM[4], BG_TOP[1], BG_TOP[2], BG_TOP[3], BG_TOP[4])
-
-    local function Lerp(a, b, t) return a + (b - a) * t end
-    for i = 0, PAD - 1 do
-        local h = i + 1 -- slice height: 1 at the very edge, BAR_H next to the middle
-        local t = h / BAR_H
-        for _, side in ipairs({ "LEFT", "RIGHT" }) do
-            local x = side == "LEFT" and i or -i
-            local slice = bar:CreateTexture(nil, "BACKGROUND")
-            slice:SetSize(1, h)
-            slice:SetPoint("TOP" .. side, bar, "TOP" .. side, x, 0)
-            -- same gradient as the middle, cut off at this slice's depth
-            Gradient(slice, Lerp(BG_TOP[1], BG_BOTTOM[1], t), Lerp(BG_TOP[2], BG_BOTTOM[2], t),
-                Lerp(BG_TOP[3], BG_BOTTOM[3], t), BG_TOP[4], BG_TOP[1], BG_TOP[2], BG_TOP[3], BG_TOP[4])
-            local edge = bar:CreateTexture(nil, "BORDER")
-            edge:SetSize(1, 1)
-            edge:SetPoint("TOP" .. side, bar, "TOP" .. side, x, -(h - 1))
-            edge:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
-        end
-    end
 
     local barTopShine = bar:CreateTexture(nil, "BORDER")
     barTopShine:SetPoint("TOPLEFT"); barTopShine:SetPoint("TOPRIGHT"); barTopShine:SetHeight(1)
     barTopShine:SetColorTexture(1, 1, 1, 0.06)
 
     local barLine = bar:CreateTexture(nil, "BORDER")
-    barLine:SetPoint("BOTTOMLEFT", PAD, 0); barLine:SetPoint("BOTTOMRIGHT", -PAD, 0); barLine:SetHeight(1)
+    barLine:SetPoint("BOTTOMLEFT"); barLine:SetPoint("BOTTOMRIGHT"); barLine:SetHeight(1)
     barLine:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], ACCENT[4])
 end
 
@@ -276,24 +254,15 @@ end
 -- (gold), then rested XP (blue) after that. Each part gets its own stretch of the bar, with a light
 -- line at the end of each so the edges are easy to see. 20 bubble ticks.
 local xp = CreateFrame("Frame", "TonyToolsXPBar", bar)
-xp:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", PAD, 0)
-xp:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", -PAD, 0)
+xp:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, 0)
+xp:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, 0)
 xp:SetHeight(XP_H)
 xp:EnableMouse(true)
 
 local XP_BG = { 0.02, 0.02, 0.03, 0.85 }
 local xpBg = xp:CreateTexture(nil, "BACKGROUND")
-xpBg:SetPoint("TOPLEFT", XP_H, 0)
-xpBg:SetPoint("BOTTOMRIGHT", -XP_H, 0)
+xpBg:SetAllPoints()
 xpBg:SetColorTexture(XP_BG[1], XP_BG[2], XP_BG[3], XP_BG[4])
-for i = 0, XP_H - 1 do
-    for _, side in ipairs({ "LEFT", "RIGHT" }) do
-        local slice = xp:CreateTexture(nil, "BACKGROUND")
-        slice:SetSize(1, i + 1)
-        slice:SetPoint("TOP" .. side, xp, "TOP" .. side, side == "LEFT" and i or -i, 0)
-        slice:SetColorTexture(XP_BG[1], XP_BG[2], XP_BG[3], XP_BG[4])
-    end
-end
 
 local function XPLayer(sub, r, g, b, a)
     local t = xp:CreateTexture(nil, "ARTWORK", nil, sub)
@@ -324,7 +293,7 @@ for i = 1, 19 do
 end
 
 local xpEdge = xp:CreateTexture(nil, "OVERLAY")
-xpEdge:SetPoint("BOTTOMLEFT", XP_H, 0); xpEdge:SetPoint("BOTTOMRIGHT", -XP_H, 0); xpEdge:SetHeight(1)
+xpEdge:SetPoint("BOTTOMLEFT"); xpEdge:SetPoint("BOTTOMRIGHT"); xpEdge:SetHeight(1)
 xpEdge:SetColorTexture(0, 0, 0, 0.8)
 
 local function ApplyLock()
@@ -2061,12 +2030,12 @@ local function UpdateXP()
     local mode = StripMode()
     if not mode then xp:Hide() return end
     xp:Show()
-    local w = xp:GetWidth() - 2 * XP_H -- straight middle part of the strip
+    local w = xp:GetWidth() -- the strip runs the full width of the bar
     if w <= 0 then return end
     for i, t in ipairs(xpTicks) do
         t:ClearAllPoints()
-        t:SetPoint("TOPLEFT", xp, "TOPLEFT", XP_H + w * i / 20, 0)
-        t:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", XP_H + w * i / 20, 0)
+        t:SetPoint("TOPLEFT", xp, "TOPLEFT", w * i / 20, 0)
+        t:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", w * i / 20, 0)
     end
     if mode == "rep" then
         for _, t in ipairs({ xpFill, xpRested, xpQuest }) do t:Hide(); t.cap:Hide() end
@@ -2081,8 +2050,8 @@ local function UpdateXP()
         local px = frac * w
         if px < 1 then repFill:Hide() return end
         repFill:ClearAllPoints()
-        repFill:SetPoint("TOPLEFT", xp, "TOPLEFT", XP_H, 0)
-        repFill:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", XP_H, 0)
+        repFill:SetPoint("TOPLEFT", xp, "TOPLEFT", 0, 0)
+        repFill:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", 0, 0)
         repFill:SetWidth(px)
         repFill:Show()
         return
@@ -2096,7 +2065,7 @@ local function UpdateXP()
         from, to = math.min(from, max), math.min(to, max)
         local px = (to - from) / max * w
         if px < 1 then tex:Hide(); tex.cap:Hide() return end
-        local x0 = XP_H + from / max * w
+        local x0 = from / max * w
         tex:ClearAllPoints()
         tex:SetPoint("TOPLEFT", xp, "TOPLEFT", x0, 0)
         tex:SetPoint("BOTTOMLEFT", xp, "BOTTOMLEFT", x0, 0)
@@ -2210,7 +2179,7 @@ RefreshBar = function()
     end
     local hearthW = fHearth.wide and HEARTH_W or HEARTH_ICON_W
     if hearth then total = total + hearthW end
-    total = math.max(total, 40) + 2 * PAD -- room for the sloped ends
+    total = math.max(total, 40) + 2 * PAD -- a little space at each end
     bar:SetWidth(total)
 
     -- Scale: the setting, made smaller still if the bar would be wider than the screen.
