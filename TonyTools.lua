@@ -28,6 +28,7 @@ local defaults = {
     barHearth        = true,
     scale            = 1,      -- size of the bar, warnings, aspect icon and todo list (0.5 to 1.5)
     barColor         = nil,    -- data bar background { r, g, b, a } from the colour picker; nil = default
+    borderColor      = nil,    -- border colour { r, g, b, a } from the colour picker; nil = default
     xpBar            = true,   -- thin XP / reputation bar under the data bar (off hides it completely)
     barBorder        = true,   -- thin border round the data bar and the XP / reputation bar
     repAtMax         = true,   -- at max level the thin bar shows your watched reputation instead
@@ -308,8 +309,10 @@ xpEdge:SetColorTexture(0, 0, 0, 0.8)
 
 -- Border: a 1px line round the data bar, taking in the XP / reputation bar when it shows.
 -- Drawn inside the edges so the top line stays on screen.
+local BORDER_COLOUR_DEFAULT = { ACCENT[1], ACCENT[2], ACCENT[3], 0.85 }
 local border = CreateFrame("Frame", "TonyToolsBarBorder", bar)
 border:SetFrameLevel(xp:GetFrameLevel() + 5) -- over the XP fill
+border.edges = {}
 for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
     local t = border:CreateTexture(nil, "OVERLAY")
     if side == "TOP" or side == "BOTTOM" then
@@ -317,10 +320,12 @@ for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
     else
         t:SetPoint("TOP" .. side); t:SetPoint("BOTTOM" .. side); t:SetWidth(1)
     end
-    t:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 0.85)
+    border.edges[#border.edges + 1] = t
 end
 local function UpdateBorder()
     if not db or not db.barBorder then border:Hide() return end
+    local c = db.borderColor or BORDER_COLOUR_DEFAULT
+    for _, t in ipairs(border.edges) do t:SetColorTexture(c[1], c[2], c[3], c[4] or 1) end
     border:ClearAllPoints()
     border:SetPoint("TOPLEFT", bar, "TOPLEFT")
     border:SetPoint("BOTTOMRIGHT", xp:IsShown() and xp or bar, "BOTTOMRIGHT")
@@ -2398,7 +2403,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(620, 668)
+panel:SetSize(620, 698)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -2569,47 +2574,28 @@ Check("barBorder", "Border round the bar", 24)
 Check("barPush", "Move my buffs down to make room", 24)
 Check("hideBlizzXP", "Hide Blizzard's XP bar (/reload to undo)")
 
--- Bar colour: these three are used by the panel refresh and /tony colour
-local UpdateSwatch, SetBarColour, OpenBarColourPicker
+-- Colours: background and border swatches that open the game's colour picker.
+-- UpdateSwatches and SetColour are used by the panel refresh and /tony colour / bordercolour.
+local UpdateSwatches, SetColour, OpenColourPicker
 do
-    -- Bar colour: a swatch that opens the game's colour picker (colour wheel plus opacity)
-    local colourSwatch = CreateFrame("Button", nil, panel)
-    colourSwatch:SetSize(22, 22)
-    colourSwatch:SetPoint("TOPLEFT", 16 + colX + 4, y - 4)
-    local swatchBorder = colourSwatch:CreateTexture(nil, "BACKGROUND")
-    swatchBorder:SetAllPoints()
-    swatchBorder:SetColorTexture(0.8, 0.8, 0.8, 1)
-    local swatchChecker = colourSwatch:CreateTexture(nil, "BORDER") -- shows through when see-through
-    swatchChecker:SetPoint("TOPLEFT", 1, -1); swatchChecker:SetPoint("BOTTOMRIGHT", -1, 1)
-    swatchChecker:SetColorTexture(0, 0, 0, 1)
-    local swatchColour = colourSwatch:CreateTexture(nil, "ARTWORK")
-    swatchColour:SetPoint("TOPLEFT", 1, -1); swatchColour:SetPoint("BOTTOMRIGHT", -1, 1)
-    colourSwatch:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
-    local swatchLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    swatchLabel:SetPoint("LEFT", colourSwatch, "RIGHT", 8, 0)
-    swatchLabel:SetText("Bar background colour")
-    local colourDefault = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    colourDefault:SetSize(64, 20)
-    colourDefault:SetPoint("LEFT", swatchLabel, "RIGHT", 8, 0)
-    colourDefault:SetText("Default")
+    local COLOURS = {
+        barColor    = { default = BAR_COLOUR_DEFAULT, label = "Bar background colour", apply = function() ApplyBarColour() end },
+        borderColor = { default = BORDER_COLOUR_DEFAULT, label = "Border colour", apply = function() UpdateBorder() end },
+    }
+    local swatches = {}
 
-    UpdateSwatch = function()
-        local c = db.barColor or BAR_COLOUR_DEFAULT
-        swatchColour:SetColorTexture(c[1], c[2], c[3], c[4] or 1)
-        if db.barColor then colourDefault:Enable() else colourDefault:Disable() end
+    SetColour = function(key, c) -- c = { r, g, b, a } or nil for the default
+        db[key] = c
+        COLOURS[key].apply()
+        UpdateSwatches()
     end
 
-    SetBarColour = function(c) -- c = { r, g, b, a } or nil for the default
-        db.barColor = c
-        ApplyBarColour()
-        UpdateSwatch()
-    end
-
-    -- Opens the colour picker on the current colour. Changes show on the bar as you drag;
-    -- Cancel puts the old colour back. Works with both the old and the new picker API.
-    OpenBarColourPicker = function()
-        local before = db.barColor and { unpack(db.barColor) } or nil
-        local c = db.barColor or BAR_COLOUR_DEFAULT
+    -- Opens the colour picker on the current colour. Changes show as you drag; Cancel puts the
+    -- old colour back. Works with both the old and the new picker API.
+    OpenColourPicker = function(key)
+        if not ColorPickerFrame then Print("the colour picker isn't available") return end
+        local before = db[key] and { unpack(db[key]) } or nil
+        local c = db[key] or COLOURS[key].default
         local function FromPicker()
             local r, g, b = ColorPickerFrame:GetColorRGB()
             local a
@@ -2618,9 +2604,9 @@ do
             elseif OpacitySliderFrame then
                 a = 1 - OpacitySliderFrame:GetValue() -- the old slider stores transparency
             end
-            SetBarColour({ r, g, b, a or c[4] or 1 })
+            SetColour(key, { r, g, b, a or c[4] or 1 })
         end
-        local function Cancel() SetBarColour(before) end
+        local function Cancel() SetColour(key, before) end
         ColorPickerFrame:SetFrameStrata("FULLSCREEN_DIALOG") -- in front of the settings window
         if ColorPickerFrame.SetupColorPickerAndShow then
             ColorPickerFrame:SetupColorPickerAndShow({
@@ -2638,20 +2624,52 @@ do
             if ShowUIPanel then ShowUIPanel(ColorPickerFrame) else ColorPickerFrame:Show() end
         end
     end
-    colourSwatch:SetScript("OnClick", function()
-        if not ColorPickerFrame then Print("the colour picker isn't available") return end
-        OpenBarColourPicker()
-    end)
-    colourSwatch:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Bar background colour", 1, 1, 1)
-        GameTooltip:AddLine("Click to pick a colour and how see-through it is.", 0.7, 0.7, 0.7)
-        GameTooltip:Show()
-    end)
-    colourSwatch:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    colourDefault:SetScript("OnClick", function() SetBarColour(nil) end)
+
+    -- one row: swatch, label, Default button
+    local function ColourRow(key)
+        local info = COLOURS[key]
+        local sw = CreateFrame("Button", nil, panel)
+        sw:SetSize(22, 22)
+        sw:SetPoint("TOPLEFT", 16 + colX + 4, y - 4)
+        local edge = sw:CreateTexture(nil, "BACKGROUND")
+        edge:SetAllPoints()
+        edge:SetColorTexture(0.8, 0.8, 0.8, 1)
+        local back = sw:CreateTexture(nil, "BORDER") -- shows through when see-through
+        back:SetPoint("TOPLEFT", 1, -1); back:SetPoint("BOTTOMRIGHT", -1, 1)
+        back:SetColorTexture(0, 0, 0, 1)
+        sw.colour = sw:CreateTexture(nil, "ARTWORK")
+        sw.colour:SetPoint("TOPLEFT", 1, -1); sw.colour:SetPoint("BOTTOMRIGHT", -1, 1)
+        sw:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+        local label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        label:SetPoint("LEFT", sw, "RIGHT", 8, 0)
+        label:SetText(info.label)
+        sw.default = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+        sw.default:SetSize(64, 20)
+        sw.default:SetPoint("TOPLEFT", 16 + colX + 214, y - 5)
+        sw.default:SetText("Default")
+        sw:SetScript("OnClick", function() OpenColourPicker(key) end)
+        sw:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(info.label, 1, 1, 1)
+            GameTooltip:AddLine("Click to pick a colour and how see-through it is.", 0.7, 0.7, 0.7)
+            GameTooltip:Show()
+        end)
+        sw:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        sw.default:SetScript("OnClick", function() SetColour(key, nil) end)
+        swatches[key] = sw
+        y = y - 30
+    end
+    ColourRow("barColor")
+    ColourRow("borderColor")
+
+    UpdateSwatches = function()
+        for key, sw in pairs(swatches) do
+            local c = db[key] or COLOURS[key].default
+            sw.colour:SetColorTexture(c[1], c[2], c[3], c[4] or 1)
+            if db[key] then sw.default:Enable() else sw.default:Disable() end
+        end
+    end
 end
-y = y - 30
 
 local masqueNote = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 masqueNote:SetPoint("TOPLEFT", 16 + colX, y - 4)
@@ -2672,7 +2690,7 @@ resetBtn:SetText("Reset to defaults")
 
 local function RefreshPanel()
     for key, cb in pairs(checks) do cb:SetChecked(db[key]) end
-    UpdateSwatch()
+    UpdateSwatches()
     if isHunter then
         -- grey out the combat-only option when the aspect warning is off
         if db.aspect then checks.aspectCombatOnly:Enable() else checks.aspectCombatOnly:Disable() end
@@ -2947,13 +2965,15 @@ SlashCmdList.TONYTOOLS = function(input)
             if panel:IsShown() then RefreshPanel() end
         end
         Print(("scale %d%% (50 to 150, e.g. /tony scale 80)"):format((db.scale or 1) * 100 + 0.5))
-    elseif cmd == "color" or cmd == "colour" then
+    elseif cmd == "color" or cmd == "colour" or cmd == "bordercolor" or cmd == "bordercolour" then
+        local key = cmd:find("^border") and "borderColor" or "barColor"
+        local what = key == "borderColor" and "border colour" or "bar colour"
         if arg == "reset" or arg == "default" then
-            SetBarColour(nil)
-            Print("bar colour back to default")
+            SetColour(key, nil)
+            Print(what .. " back to default")
         else
             if not panel:IsShown() then panel:Show() end
-            OpenBarColourPicker()
+            OpenColourPicker(key)
         end
     elseif cmd == "rep" then
         db.repAtMax = not db.repAtMax
@@ -3010,7 +3030,7 @@ SlashCmdList.TONYTOOLS = function(input)
         db.locked = true; ApplyLock()
     else
         Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | aspecticon [size] | cheetah | " or "")
-            .. "fed | rested | bar | xp | rep | scale [%] | colour [reset] | border | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+            .. "fed | rested | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end
