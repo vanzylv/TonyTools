@@ -165,7 +165,7 @@ bar:Hide()
 -- Shape: a plain rectangle hanging from the top of the screen, square at both ends, with a
 -- thin green underline. The XP strip below runs the full width of the bar.
 local ACCENT = { 0.67, 0.83, 0.45, 0.6 }
-local PAD = 8 -- space between the bar's ends and the first/last field
+local PAD = 2 -- extra space at the bar's ends (each field already has its own padding)
 
 -- Background: a gradient from the chosen colour at the top to a darker shade at the bottom.
 -- The colour comes from the colour picker in the settings window (db.barColor).
@@ -1961,7 +1961,7 @@ if fHearth.ib.cd.SetHideCountdownNumbers then fHearth.ib.cd:SetHideCountdownNumb
 SkinIcon(fHearth.ib, barMasque)
 -- Ready: just the lit icon. On cooldown (or no Hearthstone): greyed icon, plus the timer.
 local HEARTH_W = 8 + BAR_ICON + 6 + math.ceil(BAR_FONT_SIZE * 3) + 10 -- icon with room for "59:59"
-local HEARTH_ICON_W = 8 + BAR_ICON + 10 -- icon only
+local HEARTH_ICON_W = 8 + BAR_ICON + 8 -- icon only, same space on both sides
 fHearth.wide = false -- true while the timer is showing
 fHearth:SetWidth(HEARTH_ICON_W)
 fHearth.div:Hide() -- the field before it draws the divider
