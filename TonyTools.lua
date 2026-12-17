@@ -27,7 +27,9 @@ local defaults = {
     barPing          = true,   -- home (local) and world latency
     barHearth        = true,
     scale            = 1,      -- size of the bar, warnings, aspect icon and todo list (0.5 to 1.5)
-    xpBar            = true,   -- thin XP bar under the data bar (off hides it completely)
+    barColor         = nil,    -- data bar background { r, g, b, a } from the colour picker; nil = default
+    xpBar            = true,   -- thin XP / reputation bar under the data bar (off hides it completely)
+    barBorder        = true,   -- thin border round the data bar and the XP / reputation bar
     repAtMax         = true,   -- at max level the thin bar shows your watched reputation instead
     barPush          = true,   -- move the buffs down so the bar doesn't cover them
     hideBlizzXP      = false,  -- hide Blizzard's own XP bar
@@ -164,13 +166,21 @@ bar:Hide()
 -- thin green underline. The XP strip below runs the full width of the bar.
 local ACCENT = { 0.67, 0.83, 0.45, 0.6 }
 local PAD = 8 -- space between the bar's ends and the first/last field
-do
-    local BG_TOP    = { 0.12, 0.12, 0.14, 0.92 }
-    local BG_BOTTOM = { 0.03, 0.03, 0.04, 0.92 }
 
-    local barBg = bar:CreateTexture(nil, "BACKGROUND")
-    barBg:SetAllPoints()
-    Gradient(barBg, BG_BOTTOM[1], BG_BOTTOM[2], BG_BOTTOM[3], BG_BOTTOM[4], BG_TOP[1], BG_TOP[2], BG_TOP[3], BG_TOP[4])
+-- Background: a gradient from the chosen colour at the top to a darker shade at the bottom.
+-- The colour comes from the colour picker in the settings window (db.barColor).
+local BAR_COLOUR_DEFAULT = { 0.12, 0.12, 0.14, 0.92 }
+local barBg = bar:CreateTexture(nil, "BACKGROUND")
+barBg:SetAllPoints()
+local function ApplyBarColour()
+    local c = (db and db.barColor) or BAR_COLOUR_DEFAULT
+    local r, g, b, a = c[1] or 0, c[2] or 0, c[3] or 0, c[4] or 1
+    -- the default fades almost to black; a picked colour keeps more of itself at the bottom
+    local k = (db and db.barColor) and 0.6 or 0.27
+    Gradient(barBg, r * k, g * k, b * k, a, r, g, b, a)
+end
+ApplyBarColour()
+do
 
     local barTopShine = bar:CreateTexture(nil, "BORDER")
     barTopShine:SetPoint("TOPLEFT"); barTopShine:SetPoint("TOPRIGHT"); barTopShine:SetHeight(1)
@@ -295,6 +305,29 @@ end
 local xpEdge = xp:CreateTexture(nil, "OVERLAY")
 xpEdge:SetPoint("BOTTOMLEFT"); xpEdge:SetPoint("BOTTOMRIGHT"); xpEdge:SetHeight(1)
 xpEdge:SetColorTexture(0, 0, 0, 0.8)
+
+-- Border: a 1px line round the data bar, taking in the XP / reputation bar when it shows.
+-- Drawn inside the edges so the top line stays on screen.
+local border = CreateFrame("Frame", "TonyToolsBarBorder", bar)
+border:SetFrameLevel(xp:GetFrameLevel() + 5) -- over the XP fill
+for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
+    local t = border:CreateTexture(nil, "OVERLAY")
+    if side == "TOP" or side == "BOTTOM" then
+        t:SetPoint(side .. "LEFT"); t:SetPoint(side .. "RIGHT"); t:SetHeight(1)
+    else
+        t:SetPoint("TOP" .. side); t:SetPoint("BOTTOM" .. side); t:SetWidth(1)
+    end
+    t:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 0.85)
+end
+local function UpdateBorder()
+    if not db or not db.barBorder then border:Hide() return end
+    border:ClearAllPoints()
+    border:SetPoint("TOPLEFT", bar, "TOPLEFT")
+    border:SetPoint("BOTTOMRIGHT", xp:IsShown() and xp or bar, "BOTTOMRIGHT")
+    border:Show()
+end
+xp:HookScript("OnShow", UpdateBorder)
+xp:HookScript("OnHide", UpdateBorder)
 
 local function ApplyLock()
     warn:EnableMouse(not db.locked)
@@ -2028,8 +2061,8 @@ local repStanding -- standing the fill was last coloured for
 -- XP bar values (or reputation at max level)
 local function UpdateXP()
     local mode = StripMode()
-    if not mode then xp:Hide() return end
-    xp:Show()
+    if not mode then xp:Hide(); UpdateBorder() return end
+    xp:Show(); UpdateBorder() -- the border takes in the strip only while it shows
     local w = xp:GetWidth() -- the strip runs the full width of the bar
     if w <= 0 then return end
     for i, t in ipairs(xpTicks) do
@@ -2281,6 +2314,8 @@ local barPending = false
 local function ApplyBar()
     if not db then return end
     ApplyScale()
+    ApplyBarColour()
+    UpdateBorder()
     if InCombatLockdown() then barPending = true return end
     barPending = false
     if db.bar then
@@ -2363,7 +2398,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(620, 610)
+panel:SetSize(620, 668)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -2457,52 +2492,61 @@ Check("wellFedCombatOnly", "Only in combat", 24)
 Check("wellRested", "Warn when not Well Rested (sleeping bag, until max level)")
 Check("minimap", "Show minimap button (todo list)")
 
--- Scale slider: 50% to 150% in steps of 5. Mouse wheel works too.
-local scaleLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-scaleLabel:SetPoint("TOPLEFT", 20, y - 8)
-local scaleSlider = CreateFrame("Slider", "TonyToolsScaleSlider", panel)
-scaleSlider:SetOrientation("HORIZONTAL")
-scaleSlider:SetSize(180, 16)
-scaleSlider:SetPoint("LEFT", scaleLabel, "LEFT", 90, 0)
-scaleSlider:SetMinMaxValues(0.5, 1.5)
-scaleSlider:SetValueStep(0.05)
-if scaleSlider.SetObeyStepOnDrag then scaleSlider:SetObeyStepOnDrag(true) end
-scaleSlider:SetHitRectInsets(0, 0, -6, -6)
-local track = scaleSlider:CreateTexture(nil, "BACKGROUND")
-track:SetPoint("LEFT", 6, 0); track:SetPoint("RIGHT", -6, 0); track:SetHeight(4)
-track:SetColorTexture(0, 0, 0, 0.8)
-local trackLine = scaleSlider:CreateTexture(nil, "BORDER")
-trackLine:SetPoint("LEFT", 6, -2); trackLine:SetPoint("RIGHT", -6, -2); trackLine:SetHeight(1)
-trackLine:SetColorTexture(0.67, 0.83, 0.45, 0.5)
-scaleSlider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-local thumb = scaleSlider:GetThumbTexture()
-if thumb then thumb:SetSize(32, 32) end
-local scaleValue = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-scaleValue:SetPoint("LEFT", scaleSlider, "RIGHT", 8, 0)
-scaleLabel:SetText("Scale")
-local scaleNote = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-scaleNote:SetPoint("TOPLEFT", scaleLabel, "BOTTOMLEFT", 0, -8)
-scaleNote:SetWidth(280)
-scaleNote:SetJustifyH("LEFT")
-scaleNote:SetText("Bar, warnings, aspect icon and todo list. The bar also shrinks to fit narrow screens.")
+local SyncScaleSlider -- used by the panel refresh
+do
+    -- Scale slider: 50% to 150% in steps of 5. Mouse wheel works too.
+    local scaleLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    scaleLabel:SetPoint("TOPLEFT", 20, y - 8)
+    local scaleSlider = CreateFrame("Slider", "TonyToolsScaleSlider", panel)
+    scaleSlider:SetOrientation("HORIZONTAL")
+    scaleSlider:SetSize(180, 16)
+    scaleSlider:SetPoint("LEFT", scaleLabel, "LEFT", 90, 0)
+    scaleSlider:SetMinMaxValues(0.5, 1.5)
+    scaleSlider:SetValueStep(0.05)
+    if scaleSlider.SetObeyStepOnDrag then scaleSlider:SetObeyStepOnDrag(true) end
+    scaleSlider:SetHitRectInsets(0, 0, -6, -6)
+    local track = scaleSlider:CreateTexture(nil, "BACKGROUND")
+    track:SetPoint("LEFT", 6, 0); track:SetPoint("RIGHT", -6, 0); track:SetHeight(4)
+    track:SetColorTexture(0, 0, 0, 0.8)
+    local trackLine = scaleSlider:CreateTexture(nil, "BORDER")
+    trackLine:SetPoint("LEFT", 6, -2); trackLine:SetPoint("RIGHT", -6, -2); trackLine:SetHeight(1)
+    trackLine:SetColorTexture(0.67, 0.83, 0.45, 0.5)
+    scaleSlider:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+    local thumb = scaleSlider:GetThumbTexture()
+    if thumb then thumb:SetSize(32, 32) end
+    local scaleValue = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    scaleValue:SetPoint("LEFT", scaleSlider, "RIGHT", 8, 0)
+    scaleLabel:SetText("Scale")
+    local scaleNote = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    scaleNote:SetPoint("TOPLEFT", scaleLabel, "BOTTOMLEFT", 0, -8)
+    scaleNote:SetWidth(280)
+    scaleNote:SetJustifyH("LEFT")
+    scaleNote:SetText("Bar, warnings, aspect icon and todo list. The bar also shrinks to fit narrow screens.")
 
-local settingSlider = false -- true while RefreshPanel moves the slider, so it doesn't save
-local function SetScaleSetting(v)
-    v = math.floor(v * 20 + 0.5) / 20 -- nearest 5%
-    v = math.max(0.5, math.min(1.5, v))
-    scaleValue:SetText(("%d%%"):format(v * 100 + 0.5))
-    if math.abs(v - (db.scale or 1)) < 0.001 then return end
-    db.scale = v
-    ApplyBar()
+    local settingSlider = false -- true while RefreshPanel moves the slider, so it doesn't save
+    local function SetScaleSetting(v)
+        v = math.floor(v * 20 + 0.5) / 20 -- nearest 5%
+        v = math.max(0.5, math.min(1.5, v))
+        scaleValue:SetText(("%d%%"):format(v * 100 + 0.5))
+        if math.abs(v - (db.scale or 1)) < 0.001 then return end
+        db.scale = v
+        ApplyBar()
+    end
+    scaleSlider:SetScript("OnValueChanged", function(self, v)
+        if settingSlider then return end
+        SetScaleSetting(v)
+    end)
+    scaleSlider:EnableMouseWheel(true)
+    scaleSlider:SetScript("OnMouseWheel", function(self, delta)
+        self:SetValue((db.scale or 1) + delta * 0.05)
+    end)
+    SyncScaleSlider = function() -- move the slider to the saved scale without saving it again
+        settingSlider = true
+        scaleSlider:SetValue(db.scale or 1)
+        settingSlider = false
+        scaleValue:SetText(("%d%%"):format((db.scale or 1) * 100 + 0.5))
+    end
 end
-scaleSlider:SetScript("OnValueChanged", function(self, v)
-    if settingSlider then return end
-    SetScaleSetting(v)
-end)
-scaleSlider:EnableMouseWheel(true)
-scaleSlider:SetScript("OnMouseWheel", function(self, delta)
-    self:SetValue((db.scale or 1) + delta * 0.05)
-end)
 y = y - 56
 
 -- right column
@@ -2519,10 +2563,95 @@ Check("barDurability", "Durability", 24)
 Check("barTodo", "Todo count", 24)
 Check("barPing", "Ping (home / world)", 24)
 Check("barHearth", "Hearthstone cooldown", 24)
-Check("xpBar", "XP bar under it (untick to hide it)", 24)
-Check("repAtMax", "At max level: show reputation", 48)
+Check("xpBar", "Show the XP / reputation bar under it", 24)
+Check("repAtMax", "At max level: show reputation (else hide)", 48)
+Check("barBorder", "Border round the bar", 24)
 Check("barPush", "Move my buffs down to make room", 24)
 Check("hideBlizzXP", "Hide Blizzard's XP bar (/reload to undo)")
+
+-- Bar colour: these three are used by the panel refresh and /tony colour
+local UpdateSwatch, SetBarColour, OpenBarColourPicker
+do
+    -- Bar colour: a swatch that opens the game's colour picker (colour wheel plus opacity)
+    local colourSwatch = CreateFrame("Button", nil, panel)
+    colourSwatch:SetSize(22, 22)
+    colourSwatch:SetPoint("TOPLEFT", 16 + colX + 4, y - 4)
+    local swatchBorder = colourSwatch:CreateTexture(nil, "BACKGROUND")
+    swatchBorder:SetAllPoints()
+    swatchBorder:SetColorTexture(0.8, 0.8, 0.8, 1)
+    local swatchChecker = colourSwatch:CreateTexture(nil, "BORDER") -- shows through when see-through
+    swatchChecker:SetPoint("TOPLEFT", 1, -1); swatchChecker:SetPoint("BOTTOMRIGHT", -1, 1)
+    swatchChecker:SetColorTexture(0, 0, 0, 1)
+    local swatchColour = colourSwatch:CreateTexture(nil, "ARTWORK")
+    swatchColour:SetPoint("TOPLEFT", 1, -1); swatchColour:SetPoint("BOTTOMRIGHT", -1, 1)
+    colourSwatch:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+    local swatchLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    swatchLabel:SetPoint("LEFT", colourSwatch, "RIGHT", 8, 0)
+    swatchLabel:SetText("Bar background colour")
+    local colourDefault = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    colourDefault:SetSize(64, 20)
+    colourDefault:SetPoint("LEFT", swatchLabel, "RIGHT", 8, 0)
+    colourDefault:SetText("Default")
+
+    UpdateSwatch = function()
+        local c = db.barColor or BAR_COLOUR_DEFAULT
+        swatchColour:SetColorTexture(c[1], c[2], c[3], c[4] or 1)
+        if db.barColor then colourDefault:Enable() else colourDefault:Disable() end
+    end
+
+    SetBarColour = function(c) -- c = { r, g, b, a } or nil for the default
+        db.barColor = c
+        ApplyBarColour()
+        UpdateSwatch()
+    end
+
+    -- Opens the colour picker on the current colour. Changes show on the bar as you drag;
+    -- Cancel puts the old colour back. Works with both the old and the new picker API.
+    OpenBarColourPicker = function()
+        local before = db.barColor and { unpack(db.barColor) } or nil
+        local c = db.barColor or BAR_COLOUR_DEFAULT
+        local function FromPicker()
+            local r, g, b = ColorPickerFrame:GetColorRGB()
+            local a
+            if ColorPickerFrame.GetColorAlpha then
+                a = ColorPickerFrame:GetColorAlpha()
+            elseif OpacitySliderFrame then
+                a = 1 - OpacitySliderFrame:GetValue() -- the old slider stores transparency
+            end
+            SetBarColour({ r, g, b, a or c[4] or 1 })
+        end
+        local function Cancel() SetBarColour(before) end
+        ColorPickerFrame:SetFrameStrata("FULLSCREEN_DIALOG") -- in front of the settings window
+        if ColorPickerFrame.SetupColorPickerAndShow then
+            ColorPickerFrame:SetupColorPickerAndShow({
+                r = c[1], g = c[2], b = c[3], opacity = c[4] or 1, hasOpacity = true,
+                swatchFunc = FromPicker, opacityFunc = FromPicker, cancelFunc = Cancel,
+            })
+        else
+            ColorPickerFrame:Hide() -- so Show runs its setup again
+            ColorPickerFrame.hasOpacity = true
+            ColorPickerFrame.opacity = 1 - (c[4] or 1)
+            ColorPickerFrame.previousValues = { c[1], c[2], c[3], c[4] }
+            ColorPickerFrame.func, ColorPickerFrame.opacityFunc = FromPicker, FromPicker
+            ColorPickerFrame.cancelFunc = Cancel
+            ColorPickerFrame:SetColorRGB(c[1], c[2], c[3])
+            if ShowUIPanel then ShowUIPanel(ColorPickerFrame) else ColorPickerFrame:Show() end
+        end
+    end
+    colourSwatch:SetScript("OnClick", function()
+        if not ColorPickerFrame then Print("the colour picker isn't available") return end
+        OpenBarColourPicker()
+    end)
+    colourSwatch:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Bar background colour", 1, 1, 1)
+        GameTooltip:AddLine("Click to pick a colour and how see-through it is.", 0.7, 0.7, 0.7)
+        GameTooltip:Show()
+    end)
+    colourSwatch:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    colourDefault:SetScript("OnClick", function() SetBarColour(nil) end)
+end
+y = y - 30
 
 local masqueNote = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 masqueNote:SetPoint("TOPLEFT", 16 + colX, y - 4)
@@ -2543,6 +2672,7 @@ resetBtn:SetText("Reset to defaults")
 
 local function RefreshPanel()
     for key, cb in pairs(checks) do cb:SetChecked(db[key]) end
+    UpdateSwatch()
     if isHunter then
         -- grey out the combat-only option when the aspect warning is off
         if db.aspect then checks.aspectCombatOnly:Enable() else checks.aspectCombatOnly:Disable() end
@@ -2551,7 +2681,7 @@ local function RefreshPanel()
     end
     if db.wellFed then checks.wellFedCombatOnly:Enable() else checks.wellFedCombatOnly:Disable() end
     for _, k in ipairs({ "barGuild", "barBags", "barGold", "barAmmo", "barQuests", "profs", "barDurability",
-                         "barTodo", "barPing", "barHearth", "xpBar", "barPush" }) do
+                         "barTodo", "barPing", "barHearth", "xpBar", "barPush", "barBorder" }) do
         local cb = checks[k] -- barAmmo only exists on a hunter
         if cb then
             if db.bar then cb:Enable() else cb:Disable() end
@@ -2559,10 +2689,7 @@ local function RefreshPanel()
     end
     if db.bar and db.xpBar then checks.repAtMax:Enable() else checks.repAtMax:Disable() end
     lockBtn:SetText(db.locked and "Move displays" or "Lock displays")
-    settingSlider = true
-    scaleSlider:SetValue(db.scale or 1)
-    settingSlider = false
-    scaleValue:SetText(("%d%%"):format((db.scale or 1) * 100 + 0.5))
+    SyncScaleSlider()
 end
 
 for key, cb in pairs(checks) do
@@ -2806,7 +2933,11 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "xp" then
         db.xpBar = not db.xpBar
         ApplyBar()
-        Print("XP bar " .. (db.xpBar and "on" or "off"))
+        Print("XP / reputation bar " .. (db.xpBar and "on" or "off"))
+    elseif cmd == "border" then
+        db.barBorder = not db.barBorder
+        ApplyBar()
+        Print("bar border " .. (db.barBorder and "on" or "off"))
     elseif cmd == "scale" then
         local n = tonumber(arg)
         if n then
@@ -2816,6 +2947,14 @@ SlashCmdList.TONYTOOLS = function(input)
             if panel:IsShown() then RefreshPanel() end
         end
         Print(("scale %d%% (50 to 150, e.g. /tony scale 80)"):format((db.scale or 1) * 100 + 0.5))
+    elseif cmd == "color" or cmd == "colour" then
+        if arg == "reset" or arg == "default" then
+            SetBarColour(nil)
+            Print("bar colour back to default")
+        else
+            if not panel:IsShown() then panel:Show() end
+            OpenBarColourPicker()
+        end
     elseif cmd == "rep" then
         db.repAtMax = not db.repAtMax
         ApplyBar()
@@ -2871,7 +3010,7 @@ SlashCmdList.TONYTOOLS = function(input)
         db.locked = true; ApplyLock()
     else
         Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | aspecticon [size] | cheetah | " or "")
-            .. "fed | rested | bar | xp | rep | scale [%] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+            .. "fed | rested | bar | xp | rep | scale [%] | colour [reset] | border | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end

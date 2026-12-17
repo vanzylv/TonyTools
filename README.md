@@ -26,6 +26,7 @@ ammo on the bar) only load on hunters.
 
 - **Per character:** settings, the todo list and frame positions are saved separately for each character.
 - **Scale (for smaller screens):** a *Scale* slider in `/tony` (50% to 150%) sizes the data bar, warnings, aspect icon and todo list. The mouse wheel works on the slider too, or use `/tony scale 80`. On a screen too narrow for the bar, the bar shrinks itself to fit, whatever the setting.
+- **Look of the bar:** pick the bar's background colour and see-through-ness with the game's colour picker (the swatch under *Data bar* in `/tony`, or `/tony colour`); *Default* puts the original back. A thin green border runs round the bar and the XP / reputation bar; turn it off with *Border round the bar* or `/tony border`.
 - **Hunter module (hunters only):** warnings for no aspect, low ammo, no pet or dead pet; the aspect icon; the ammo field on the bar. None of it is built on other classes, and its settings and commands are hidden there.
 - **Any class:** fishing pole equipped in combat, not Well Fed, not Well Rested or under 3 stacks (the Cozy Sleeping Bag's XP buff, shown as e.g. "WELL RESTED 1/3"; only shown out of combat, below max level, when the bag is in your bags; the buff only adds XP, so it stops at max level).
 - **Aspect icon (hunters):** movable and lockable. Flashes red in combat with Aspect of the Cheetah or Pack.
@@ -41,7 +42,7 @@ ammo on the bar) only load on hunters.
   - **Ping:** home (local) and world latency in ms, with a signal-bar icon.
   - **Hearthstone:** icon only, lit when ready; greyed with a countdown while on cooldown. Click uses it.
   - **Right-click:** right-click anywhere on the bar for settings.
-- **XP bar:** thin bar under the data bar with 20 ticks. Left to right: your XP (purple), XP from completed quests waiting to be handed in (gold), then your rested XP (blue), each with a light line where it ends. At max level it shows the reputation you're watching instead (tick *Show as Experience Bar* on a faction in the Reputation tab), coloured by standing. Untick *XP bar under it* to hide it completely.
+- **XP bar:** thin bar under the data bar with 20 ticks. Left to right: your XP (purple), XP from completed quests waiting to be handed in (gold), then your rested XP (blue), each with a light line where it ends. At max level it shows the reputation you're watching instead (tick *Show as Experience Bar* on a faction in the Reputation tab), coloured by standing. Untick *Show the XP / reputation bar under it* (or `/tony xp`) to turn it off completely; the bar and its border then end at the data bar.
 - **Todo list:** opened from the minimap button. Tick an item to clear it. Use the up and down arrows on each item to put the list in priority order; shift-click an arrow to send an item straight to the top or bottom.
 - **Masque support (optional):** skin the bar and aspect icons to match the rest of your UI. See [Masque support](#masque-support) below.
 
@@ -73,7 +74,9 @@ The settings window (`/tony`) shows a line at the bottom saying whether Masque w
 ```
 /tony                 open settings
 /tony bar             toggle the data bar
-/tony xp              toggle the XP bar
+/tony xp              turn the XP / reputation bar on or off
+/tony colour [reset]  pick the bar's background colour, or reset it to the default
+/tony border          turn the border round the bar on or off
 /tony rep             toggle showing reputation at max level
 /tony scale [n]       show or set the scale, e.g. /tony scale 80 (50 to 150)
 /tony blizzxp         hide Blizzard's XP bar (showing it again needs /reload)
