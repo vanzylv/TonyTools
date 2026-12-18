@@ -51,6 +51,9 @@ local hunterDefaults = {
     aspectIcon       = true,   -- show an icon of the current aspect
     aspectIconSize   = 40,     -- aspect icon size in pixels
     cheetahFlash     = true,   -- flash the aspect icon red in combat with Cheetah or Pack
+    cheetahWarn      = true,   -- blinking warning text in combat with Cheetah or Pack
+    trueshot         = true,   -- warn when you know Trueshot Aura and it isn't on
+    trueshotCombatOnly = false, -- only show the Trueshot warning in combat
     barAmmo          = true,   -- ammo count on the data bar (with a ranged weapon)
     aspectPoint      = nil,    -- saved aspect icon position
 }
@@ -133,9 +136,15 @@ line5:SetPoint("TOP", line4, "BOTTOM", 0, -2)
 
 local pulse = 0
 warn:SetScript("OnUpdate", function(self, elapsed)
-    if db and not db.locked then self:SetAlpha(1) return end
+    if db and not db.locked then self:SetAlpha(1); line1:SetAlpha(1) return end
     pulse = pulse + elapsed
     self:SetAlpha(0.65 + 0.35 * math.abs(math.sin(pulse * 3)))
+    -- Cheetah/Pack in combat (always the top line): hard blink, on 0.3s, off 0.2s
+    if self.danger == true then
+        line1:SetAlpha((pulse % 0.5) < 0.3 and 1 or 0.15)
+    else
+        line1:SetAlpha(1)
+    end
 end)
 
 ------------------------------------------------------------
@@ -676,6 +685,7 @@ Update = function()
         end
     end
     if Hunter and not ShouldSuppress() then Hunter.Warnings(msgs) end
+    warn.danger = msgs.danger == true -- the top line blinks (see warn's OnUpdate)
 
     if #msgs > 0 then
         line1:SetText(msgs[1])
@@ -1856,6 +1866,28 @@ if isHunter then
         end
     end
 
+    -- Trueshot Aura (Marksmanship talent): all ranks, and the name as a fallback
+    local TRUESHOT_IDS = { 19506, 20905, 20906 }
+    local trueshotName
+    local function KnowsTrueshot()
+        for _, id in ipairs(TRUESHOT_IDS) do
+            if IsPlayerSpell(id) then return true end
+        end
+        return false
+    end
+    local function HasTrueshot()
+        trueshotName = trueshotName or SpellName(TRUESHOT_IDS[1])
+        for i = 1, 40 do
+            local name, _, spellId = BuffInfo("player", i)
+            if not name then break end
+            if name == trueshotName then return true end
+            for _, id in ipairs(TRUESHOT_IDS) do
+                if spellId == id then return true end
+            end
+        end
+        return false
+    end
+
     -- What the rest of the addon may call
     Hunter.aspectFrame = aspectFrame
     Hunter.UpdateAspectIcon = UpdateAspectIcon
@@ -1865,6 +1897,22 @@ if isHunter then
 
     -- Adds the hunter warnings (no aspect, low ammo, pet) to the list on screen
     Hunter.Warnings = function(msgs)
+        -- Cheetah or Pack on in combat: dazed when hit, so it goes to the top and blinks
+        if db.cheetahWarn and UnitAffectingCombat("player") then
+            cheetahName = cheetahName or SpellName(CHEETAH)
+            packName = packName or SpellName(PACK)
+            local name, _, spellId = ActiveAspect()
+            local which = name and DangerName(name, spellId)
+            if which then
+                table.insert(msgs, 1, "|cffff2020" .. which:upper() .. " IN COMBAT!|r")
+                msgs.danger = true
+            end
+        end
+        -- Trueshot Aura missing (in and out of combat, unless set to combat only)
+        if db.trueshot and (not db.trueshotCombatOnly or UnitAffectingCombat("player"))
+            and KnowsTrueshot() and not HasTrueshot() then
+            msgs[#msgs + 1] = "|cffffd100TRUESHOT AURA MISSING|r"
+        end
         if db.aspect and KnowsAnAspect() and not ActiveAspect()
             and (not db.aspectCombatOnly or InCombatLockdown()) then
             msgs[#msgs + 1] = "|cffff2020NO ASPECT ACTIVE|r"
@@ -2403,7 +2451,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(660, 698)
+panel:SetSize(660, 752)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -2501,8 +2549,13 @@ if isHunter then
     end)
     y = y - 36
     Check("pet", "Warn when no pet is active")
+    Check("trueshot", "Warn when Trueshot Aura is missing", nil,
+        "Only once you've learned Trueshot Aura. A Trueshot Aura from another hunter counts too.")
+    Check("trueshotCombatOnly", "Only in combat", 24)
     Check("aspectIcon", "Show current aspect icon (movable)")
     Check("cheetahFlash", "Flash red: Cheetah/Pack in combat", 24)
+    Check("cheetahWarn", "Warning: Cheetah/Pack in combat", nil,
+        "Blinking warning at the top of the screen while you're in combat with Aspect of the Cheetah or the Pack on. Works with the aspect icon turned off.")
     y = y - 6
 end
 
@@ -2713,6 +2766,7 @@ local function RefreshPanel()
     if isHunter then
         -- grey out the combat-only option when the aspect warning is off
         if db.aspect then checks.aspectCombatOnly:Enable() else checks.aspectCombatOnly:Disable() end
+        if db.trueshot then checks.trueshotCombatOnly:Enable() else checks.trueshotCombatOnly:Disable() end
         if db.aspectIcon then checks.cheetahFlash:Enable() else checks.cheetahFlash:Disable() end
         thBox:SetText(tostring(db.ammoThreshold))
     end
@@ -2899,7 +2953,8 @@ end)
 ------------------------------------------------------------
 -- Slash commands: /tony opens settings; /tony <cmd> still works
 ------------------------------------------------------------
-local HUNTER_CMDS = { aspect = true, combat = true, ammo = true, pet = true, cheetah = true, aspecticon = true }
+local HUNTER_CMDS = { aspect = true, combat = true, ammo = true, pet = true, cheetah = true, cheetahwarn = true,
+                      trueshot = true, aspecticon = true }
 SLASH_TONYTOOLS1 = "/tony"
 SLASH_TONYTOOLS2 = "/tt"
 SLASH_TONYTOOLS3 = "/vicky"
@@ -2936,6 +2991,14 @@ SlashCmdList.TONYTOOLS = function(input)
                 Hunter and Hunter.IsAspect(name) and " [aspect]" or ""))
         end
         return
+    elseif cmd == "trueshot" then
+        db.trueshot = not db.trueshot
+        Update()
+        Print("Trueshot Aura warning " .. (db.trueshot and "on" or "off"))
+    elseif cmd == "cheetahwarn" then
+        db.cheetahWarn = not db.cheetahWarn
+        Update()
+        Print("cheetah/pack combat warning text " .. (db.cheetahWarn and "on" or "off"))
     elseif cmd == "cheetah" then
         db.cheetahFlash = not db.cheetahFlash
         Print("cheetah/pack combat flash " .. (db.cheetahFlash and "on" or "off"))
@@ -3048,7 +3111,7 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "lock" then
         db.locked = true; ApplyLock()
     else
-        Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | aspecticon [size] | cheetah | " or "")
+        Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
             .. "fed | rested | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
