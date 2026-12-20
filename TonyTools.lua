@@ -1725,6 +1725,41 @@ if isHunter then
 
     local AMMO_SLOT, RANGED_SLOT = 0, 18
 
+    -- Item class and subclass (class 2 = weapon, 6 = projectile)
+    local function ItemTypes(id)
+        local fn = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+        if not fn or not id then return nil end
+        local _, _, _, _, _, classID, subclassID = fn(id)
+        return classID, subclassID
+    end
+
+    -- Which ammo the ranged weapon fires: bows (2) and crossbows (18) take arrows (projectile
+    -- subclass 2), guns (3) take bullets (3). Thrown weapons and wands need none.
+    local AMMO_FOR = { [2] = 2, [18] = 2, [3] = 3 }
+    local AMMO_WORD = { [2] = "arrows", [3] = "bullets" }
+    local WEAPON_WORD = { [2] = "bow", [18] = "crossbow", [3] = "gun" }
+
+    -- Projectile subclass the equipped ranged weapon needs, and the weapon's subclass.
+    -- nil: no ranged weapon, or one that needs no ammo. 0: can't tell (accept any ammo).
+    local function NeededAmmo()
+        local id = GetInventoryItemID("player", RANGED_SLOT)
+        if not id then return nil end
+        local class, sub = ItemTypes(id)
+        if class == nil then return 0 end
+        if class ~= 2 then return nil end
+        return AMMO_FOR[sub], sub
+    end
+
+    -- "ok", "none" (nothing in the ammo slot) or "wrong" (arrows with a gun, bullets with a bow)
+    local function EquippedAmmoFits(need)
+        local id = GetInventoryItemID("player", AMMO_SLOT)
+        if not id then return "none" end
+        if need == 0 then return "ok" end
+        local class, sub = ItemTypes(id)
+        if class == nil or (class == 6 and sub == need) then return "ok" end
+        return "wrong"
+    end
+
     -- Total of the equipped ammo across all bags and the quiver. The ammo slot's own count can
     -- come up short on some clients, so take the larger of it and the item count for that ammo.
     local function AmmoCount()
@@ -1738,9 +1773,14 @@ if isHunter then
     end
 
     local function AmmoWarning()
-        if not GetInventoryItemID("player", RANGED_SLOT) then return nil end
-        if not GetInventoryItemID("player", AMMO_SLOT) then
-            return "|cffff2020NO AMMO EQUIPPED|r"
+        local need, weapon = NeededAmmo()
+        if not need then return nil end
+        local fit = EquippedAmmoFits(need)
+        local word = AMMO_WORD[need] and AMMO_WORD[need]:upper() or "AMMO"
+        if fit == "none" then
+            return ("|cffff2020NO %s EQUIPPED|r"):format(word)
+        elseif fit == "wrong" then
+            return ("|cffff2020WRONG AMMO: %s NEEDS %s|r"):format((WEAPON_WORD[weapon] or "weapon"):upper(), word)
         end
         local count = AmmoCount()
         if count <= db.ammoThreshold then
@@ -1761,23 +1801,25 @@ if isHunter then
     local fAmmo, UpdateAmmo
     do
         local DEFAULT_ICON = "Interface\\Icons\\INV_Ammo_Arrow_02"
+        local TYPE_ICON = { [2] = DEFAULT_ICON, [3] = "Interface\\Icons\\INV_Ammo_Bullet_02" }
         fAmmo = NewField("ammo", DEFAULT_ICON)
         SkinIcon(fAmmo.ib, barMasque)
 
-        -- nil when the field shouldn't show (no ranged weapon)
+        -- nil when the field shouldn't show (no ranged weapon, or a thrown weapon or wand);
+        -- "none" or "wrong" when the ammo slot is empty or holds the wrong kind; else the count
         local function AmmoState()
-            if not GetInventoryItemID("player", RANGED_SLOT) then return nil end
-            if not GetInventoryItemID("player", AMMO_SLOT) then return "none" end
+            local need = NeededAmmo()
+            if not need then return nil end
+            local fit = EquippedAmmoFits(need)
+            if fit ~= "ok" then return fit end
             return AmmoCount()
         end
         fAmmo.wanted = function() return AmmoState() ~= nil end
 
         -- every ammo type in the bags (item class 6 = projectile), by item ID
-        local stock = {} -- { [itemID] = { count, name } }
+        local stock = {} -- { [itemID] = { count, sub } }
         local function ItemClass(id)
-            local fn = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
-            if not fn then return nil end
-            return select(6, fn(id))
+            return (ItemTypes(id))
         end
         local function ScanAmmo()
             wipe(stock)
@@ -1794,7 +1836,7 @@ if isHunter then
                         id, count = itemID, c
                     end
                     if id and ItemClass(id) == 6 then
-                        local e = stock[id] or { count = 0 }
+                        local e = stock[id] or { count = 0, sub = select(2, ItemTypes(id)) }
                         e.count = e.count + (count or 0)
                         stock[id] = e
                     end
@@ -1803,19 +1845,33 @@ if isHunter then
         end
         fAmmo.scan = function() pcall(ScanAmmo) end
 
-        -- ammo in the bags other than the equipped kind
+        -- does this ammo fit the weapon? (need 0: can't tell, so yes)
+        local function Fits(e, need) return need == 0 or e.sub == nil or e.sub == need end
+
+        -- ammo in the bags that the weapon can fire, other than the equipped kind
         local function OtherAmmo()
             local equipped = GetInventoryItemID("player", AMMO_SLOT)
+            local need = NeededAmmo()
             local n = 0
-            for id, e in pairs(stock) do if id ~= equipped then n = n + e.count end end
+            for id, e in pairs(stock) do
+                if id ~= equipped and Fits(e, need) then n = n + e.count end
+            end
             return n
         end
 
         fAmmo.update = function(self)
             local n = AmmoState()
-            self.ib.icon:SetTexture(GetInventoryItemTexture("player", AMMO_SLOT) or DEFAULT_ICON)
+            local need = NeededAmmo()
+            if n == "none" or n == "wrong" then
+                self.ib.icon:SetTexture(TYPE_ICON[need] or DEFAULT_ICON)
+            else
+                self.ib.icon:SetTexture(GetInventoryItemTexture("player", AMMO_SLOT) or TYPE_ICON[need] or DEFAULT_ICON)
+            end
             if n == nil then return "" end
-            if n == "none" then return C("ff2020", "No ammo") end
+            if n == "none" then
+                return C("ff2020", AMMO_WORD[need] and ("No " .. AMMO_WORD[need]) or "No ammo")
+            end
+            if n == "wrong" then return C("ff2020", "Wrong ammo") end
             local th = db.ammoThreshold or 200
             local col = n <= th / 2 and "ff2020" or n <= th and "ffa020" or "ffffff"
             local other = OtherAmmo()
@@ -1826,27 +1882,45 @@ if isHunter then
         end
         fAmmo.tip = function(self, tt)
             local n = AmmoState()
-            if n ~= "none" and n ~= nil and tt.SetInventoryItem then
+            local need, weapon = NeededAmmo()
+            local word = AMMO_WORD[need] or "ammo"
+            if type(n) == "number" and tt.SetInventoryItem then
                 tt:SetInventoryItem("player", AMMO_SLOT)
                 tt:AddLine(" ")
             else
                 tt:AddLine("Ammo", 0.67, 0.83, 0.45)
             end
             if n == "none" then
-                tt:AddLine("No ammo equipped", 1, 0.13, 0.13)
+                tt:AddLine("No " .. word .. " equipped", 1, 0.13, 0.13)
+            elseif n == "wrong" then
+                tt:AddLine(("Your %s needs %s"):format(WEAPON_WORD[weapon] or "weapon", word), 1, 0.13, 0.13)
             elseif n then
-                tt:AddDoubleLine("Equipped ammo, all bags", n, 1, 1, 1, 1, 1, 1)
+                tt:AddDoubleLine("Equipped " .. word .. ", all bags", n, 1, 1, 1, 1, 1, 1)
             end
             ScanAmmo()
             local equipped = GetInventoryItemID("player", AMMO_SLOT)
-            local any = false
+            local any, unusable = false, 0
             for id, e in pairs(stock) do
-                if id ~= equipped then
-                    if not any then tt:AddLine(" "); tt:AddLine("Other ammo in your bags", 0.67, 0.83, 0.45); any = true end
+                if not Fits(e, need) then
+                    unusable = unusable + e.count
+                elseif id ~= equipped then
+                    if not any then
+                        tt:AddLine(" ")
+                        tt:AddLine((type(n) == "number" and "Other " or "") .. word:gsub("^%l", string.upper) .. " in your bags", 0.67, 0.83, 0.45)
+                        any = true
+                    end
                     local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
                         or (GetItemInfo and GetItemInfo(id)) or ("item " .. id)
                     tt:AddDoubleLine("  " .. name, e.count, 1, 1, 1, 0.8, 0.8, 0.8)
                 end
+            end
+            if any and type(n) ~= "number" then
+                tt:AddLine("Right-click them in your bags to equip", 0.6, 0.6, 0.6)
+            end
+            if unusable > 0 and AMMO_WORD[need] then
+                local otherWord = need == 2 and "Bullets" or "Arrows"
+                tt:AddDoubleLine(otherWord .. " carried (can't use with a " .. (WEAPON_WORD[weapon] or "weapon") .. ")",
+                    unusable, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6)
             end
             tt:AddDoubleLine("Warning at", db.ammoThreshold or 200, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
             Hint(tt, "Click: open bags   Right-click: TonyTools settings")
