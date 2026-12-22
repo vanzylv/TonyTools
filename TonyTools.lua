@@ -14,7 +14,8 @@ local defaults = {
     fishing          = true,   -- warn when a fishing pole is equipped in combat
     wellFed          = true,   -- warn when the Well Fed buff is missing
     wellFedCombatOnly = false, -- only show the Well Fed warning in combat
-    wellRested       = true,   -- warn when the sleeping bag's Well Rested buff is missing
+    wellRested       = true,
+    tracking         = true,   -- warn when you know Find Herbs / Find Minerals and neither is on   -- warn when the sleeping bag's Well Rested buff is missing
     sound            = true,   -- play a sound when a warning appears
     profs            = true,   -- show professions on the data bar
     bar              = true,   -- data bar along the top of the screen
@@ -573,6 +574,53 @@ local function AtMaxLevel()
     return (UnitLevel("player") or 0) >= MaxLevel()
 end
 
+-- Herb / mineral tracking check (any class). Find Herbs comes with Herbalism, Find Minerals
+-- with Mining. Only one tracking can be on at a time, so for someone with both, either counts.
+-- Returns the warning text, or nil when there's nothing to say.
+local TrackingWarning
+do
+    local FIND_HERBS, FIND_MINERALS = 2383, 2580
+
+    -- Is this tracking on? Tries the tracking list (newer clients), the tracking icon (older
+    -- clients), then buffs. If the game offers none of those, say yes rather than nag.
+    local function TrackingOn(spellId)
+        local name = SpellName(spellId)
+        local asked = false
+        if C_Minimap and C_Minimap.GetNumTrackingTypes and C_Minimap.GetTrackingInfo then
+            asked = true
+            for i = 1, (C_Minimap.GetNumTrackingTypes() or 0) do
+                local a, _, active = C_Minimap.GetTrackingInfo(i)
+                local tName, tActive, tId = a, active, nil
+                if type(a) == "table" then tName, tActive, tId = a.name, a.active, a.spellID end
+                if tActive and (tId == spellId or (name and tName == name)) then return true end
+            end
+        end
+        if GetTrackingTexture then
+            asked = true
+            local tex = GetTrackingTexture()
+            local icon = GetSpellTexture and GetSpellTexture(spellId)
+            if not icon and C_Spell and C_Spell.GetSpellTexture then icon = C_Spell.GetSpellTexture(spellId) end
+            if tex and icon and tex == icon then return true end
+        end
+        for i = 1, 40 do
+            local bName, _, bId = BuffInfo("player", i)
+            if not bName then break end
+            asked = true
+            if bId == spellId or (name and bName == name) then return true end
+        end
+        return not asked
+    end
+
+    TrackingWarning = function()
+        local herbs = IsPlayerSpell(FIND_HERBS)
+        local minerals = IsPlayerSpell(FIND_MINERALS)
+        if not herbs and not minerals then return nil end
+        if (herbs and TrackingOn(FIND_HERBS)) or (minerals and TrackingOn(FIND_MINERALS)) then return nil end
+        local what = (herbs and minerals) and "HERBS OR MINERALS" or herbs and "HERBS" or "MINERALS"
+        return "|cff40e040NOT TRACKING " .. what .. "|r"
+    end
+end
+
 -- Well Rested check (any class): the XP buff from the Cozy Sleeping Bag (1% per stack, up to 3).
 -- Guides spell it "Well Rested" and "Well-Rested", so compare letters only. A timed buff only,
 -- so a permanent aura with the same name (e.g. the Legacy perk) never counts.
@@ -683,6 +731,13 @@ Update = function()
         elseif stacks and stacks < 3 then
             msgs[#msgs + 1] = ("|cff60b0ffWELL RESTED %d/3|r"):format(stacks)
         end
+    end
+    -- any class: Find Herbs / Find Minerals learned but not on. Out of combat, and still shown
+    -- while mounted (that's when you're out gathering), but not when dead or on a flight.
+    if db.tracking and not UnitAffectingCombat("player") and not UnitIsDeadOrGhost("player")
+        and not UnitOnTaxi("player") then
+        local w = TrackingWarning()
+        if w then msgs[#msgs + 1] = w end
     end
     if Hunter and not ShouldSuppress() then Hunter.Warnings(msgs) end
     warn.danger = msgs.danger == true -- the top line blinks (see warn's OnUpdate)
@@ -2525,7 +2580,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(660, 752)
+panel:SetSize(660, 780)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -2640,6 +2695,8 @@ Check("wellFed", "Warn when not Well Fed")
 Check("wellFedCombatOnly", "Only in combat", 24)
 Check("wellRested", "Warn when not Well Rested", nil,
     "The Cozy Sleeping Bag's XP buff (up to 3 stacks). Only when the bag is in your bags; stops at max level.")
+Check("tracking", "Warn when not tracking herbs/minerals", nil,
+    "Once you've learned Find Herbs (Herbalism) or Find Minerals (Mining). Out of combat; still shows while mounted.")
 Check("minimap", "Show minimap button (todo list)")
 
 local SyncScaleSlider -- used by the panel refresh
@@ -3131,6 +3188,10 @@ SlashCmdList.TONYTOOLS = function(input)
             if not panel:IsShown() then panel:Show() end
             OpenColourPicker(key)
         end
+    elseif cmd == "tracking" or cmd == "herbs" then
+        db.tracking = not db.tracking
+        Update()
+        Print("herb/mineral tracking warning " .. (db.tracking and "on" or "off"))
     elseif cmd == "rep" then
         db.repAtMax = not db.repAtMax
         ApplyBar()
@@ -3186,7 +3247,7 @@ SlashCmdList.TONYTOOLS = function(input)
         db.locked = true; ApplyLock()
     else
         Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
-            .. "fed | rested | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+            .. "fed | rested | tracking | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end
