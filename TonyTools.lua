@@ -15,7 +15,9 @@ local defaults = {
     wellFed          = true,   -- warn when the Well Fed buff is missing
     wellFedCombatOnly = false, -- only show the Well Fed warning in combat
     wellRested       = true,
-    tracking         = true,   -- warn when you know Find Herbs / Find Minerals and neither is on   -- warn when the sleeping bag's Well Rested buff is missing
+    tracking         = true,   -- warn when you know Find Herbs / Find Minerals and neither is on
+    weaponImbue      = true,   -- shamans: warn when the main-hand weapon has no imbue
+    weaponImbueCombatOnly = false, -- shamans: only show the imbue warning in combat   -- warn when the sleeping bag's Well Rested buff is missing
     sound            = true,   -- play a sound when a warning appears
     profs            = true,   -- show professions on the data bar
     bar              = true,   -- data bar along the top of the screen
@@ -680,6 +682,22 @@ end
 
 local MAINHAND_SLOT = 16
 
+-- Shaman weapon imbue check: Rockbiter, Flametongue, Frostbrand or Windfury Weapon.
+-- True when the shaman knows an imbue, holds a weapon, and the weapon has no temporary
+-- enchant on it. (The game can't tell an imbue from a sharpening stone or oil, so any
+-- temporary enchant counts as covered.)
+local function MissingImbue()
+    if playerClass ~= "SHAMAN" then return false end
+    local knows = false
+    for _, id in ipairs({ 8017, 8024, 8033, 8232 }) do -- rank 1 of each imbue
+        if IsPlayerSpell(id) then knows = true break end
+    end
+    if not knows or not GetInventoryItemID("player", MAINHAND_SLOT) then return false end
+    if not GetWeaponEnchantInfo then return false end
+    local hasMainHand = GetWeaponEnchantInfo()
+    return not hasMainHand
+end
+
 -- True when the main hand holds a fishing pole (weapon class 2, subclass 20)
 local function HasFishingPole()
     local id = GetInventoryItemID("player", MAINHAND_SLOT)
@@ -738,6 +756,12 @@ Update = function()
         and not UnitOnTaxi("player") then
         local w = TrackingWarning()
         if w then msgs[#msgs + 1] = w end
+    end
+    -- shamans: no weapon imbue (not while dead, mounted or on a flight)
+    if db.weaponImbue and not ShouldSuppress()
+        and (not db.weaponImbueCombatOnly or UnitAffectingCombat("player"))
+        and MissingImbue() then
+        msgs[#msgs + 1] = "|cff2a9cffNO WEAPON IMBUE|r"
     end
     if Hunter and not ShouldSuppress() then Hunter.Warnings(msgs) end
     warn.danger = msgs.danger == true -- the top line blinks (see warn's OnUpdate)
@@ -2688,6 +2712,14 @@ if isHunter then
     y = y - 6
 end
 
+if playerClass == "SHAMAN" then
+    Header("Shaman")
+    Check("weaponImbue", "Warn when weapon has no imbue", nil,
+        "Rockbiter, Flametongue, Frostbrand or Windfury Weapon on your main hand. Any temporary enchant (stone, oil) counts.")
+    Check("weaponImbueCombatOnly", "Only in combat", 24)
+    y = y - 6
+end
+
 Header("General")
 Check("sound", "Play sounds for warnings and training")
 Check("fishing", "Warn: fishing pole in combat", nil, "Warns when a fight starts with a fishing pole equipped.")
@@ -2901,6 +2933,9 @@ local function RefreshPanel()
         if db.aspectIcon then checks.cheetahFlash:Enable() else checks.cheetahFlash:Disable() end
         thBox:SetText(tostring(db.ammoThreshold))
     end
+    if playerClass == "SHAMAN" then
+        if db.weaponImbue then checks.weaponImbueCombatOnly:Enable() else checks.weaponImbueCombatOnly:Disable() end
+    end
     if db.wellFed then checks.wellFedCombatOnly:Enable() else checks.wellFedCombatOnly:Disable() end
     for _, k in ipairs({ "barGuild", "barBags", "barGold", "barAmmo", "barQuests", "profs", "barDurability",
                          "barTodo", "barPing", "barHearth", "xpBar", "barPush", "barBorder" }) do
@@ -3052,8 +3087,10 @@ events:SetScript("OnEvent", function(self, event, arg1, ...)
             self:RegisterEvent("SPELLS_CHANGED")
             self:RegisterUnitEvent("UNIT_PET", "player")
             self:RegisterUnitEvent("UNIT_HEALTH", "pet")
-            C_Timer.NewTicker(1, Update) -- catches mount/taxi changes
         end
+        -- every class: re-check the warnings each second. Catches mount/taxi changes, weapon
+        -- imbues running out and tracking being switched, which don't always send an event.
+        C_Timer.NewTicker(1, Update)
         -- data bar: every class
         for _, e in ipairs({ "GUILD_ROSTER_UPDATE", "PLAYER_GUILD_UPDATE", "BAG_UPDATE_COOLDOWN",
                              "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION", "PLAYER_UPDATE_RESTING", "UPDATE_FACTION",
@@ -3192,6 +3229,11 @@ SlashCmdList.TONYTOOLS = function(input)
         db.tracking = not db.tracking
         Update()
         Print("herb/mineral tracking warning " .. (db.tracking and "on" or "off"))
+    elseif cmd == "imbue" then
+        if playerClass ~= "SHAMAN" then Print("/tony imbue is a shaman setting.") return end
+        db.weaponImbue = not db.weaponImbue
+        Update()
+        Print("weapon imbue warning " .. (db.weaponImbue and "on" or "off"))
     elseif cmd == "rep" then
         db.repAtMax = not db.repAtMax
         ApplyBar()
@@ -3247,7 +3289,7 @@ SlashCmdList.TONYTOOLS = function(input)
         db.locked = true; ApplyLock()
     else
         Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
-            .. "fed | rested | tracking | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+            .. (playerClass == "SHAMAN" and "imbue | " or "") .. "fed | rested | tracking | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end

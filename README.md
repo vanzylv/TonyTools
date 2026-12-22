@@ -32,6 +32,7 @@ ammo on the bar) only load on hunters.
   - **Trueshot Aura missing:** once you've learned Trueshot Aura, a warning whenever it isn't on, in and out of combat (or only in combat if you tick *Only in combat*). A Trueshot Aura from another hunter counts. `/tony trueshot` turns it on or off.
 - **Any class:** fishing pole equipped in combat, not Well Fed, not Well Rested or under 3 stacks (the Cozy Sleeping Bag's XP buff, shown as e.g. "WELL RESTED 1/3"; only shown out of combat, below max level, when the bag is in your bags; the buff only adds XP, so it stops at max level).
 - **Herb / mineral tracking (any class):** once you've learned Find Herbs (Herbalism) or Find Minerals (Mining), a reminder when it isn't on. Out of combat only, and it still shows while mounted. If you have both, either one counts (only one tracking can be on at a time). Turn it off with *Warn when not tracking herbs/minerals* or `/tony tracking`.
+- **Shaman weapon imbue:** shamans who know an imbue (Rockbiter, Flametongue, Frostbrand or Windfury Weapon) get "NO WEAPON IMBUE" when their main-hand weapon has none, in and out of combat (or only in combat if you tick *Only in combat*). Not while mounted or dead. Any temporary enchant, such as a sharpening stone or oil, counts as covered, because the game can't tell them apart. Settings are in the *Shaman* section of `/tony` (shamans only), or `/tony imbue`.
 - **Aspect icon (hunters):** movable and lockable. Flashes red in combat with Aspect of the Cheetah or Pack.
 - **Data bar:** centred at the top of the screen; it sizes itself to fit its fields.
   - **Guild:** members online. Click opens the guild window.
@@ -88,6 +89,7 @@ The settings window (`/tony`) shows a line at the bottom saying whether Masque w
 /tony fed             toggle the Well Fed warning
 /tony rested          toggle the Well Rested (sleeping bag) warning; also shows your level and the max level the addon sees
 /tony tracking        toggle the herb / mineral tracking reminder
+/tony imbue           toggle the weapon imbue warning (shamans)
 /tony cheetah         toggle the Cheetah/Pack combat flash (hunters)
 /tony cheetahwarn     toggle the blinking Cheetah/Pack-in-combat warning (hunters)
 /tony trueshot        toggle the Trueshot Aura missing warning (hunters)
