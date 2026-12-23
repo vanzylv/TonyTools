@@ -29,6 +29,7 @@ ammo on the bar) only load on hunters.
 - **Look of the bar:** pick the bar's background colour and see-through-ness with the game's colour picker (the swatch under *Data bar* in `/tony`, or `/tony colour`); *Default* puts the original back. A thin border (green by default) runs round the bar and the XP / reputation bar. Its colour has its own swatch (or `/tony bordercolour`); turn it off with *Border round the bar* or `/tony border`.
 - **Hunter module (hunters only):** warnings for no aspect, low ammo, no pet or dead pet; the aspect icon; the ammo field on the bar. None of it is built on other classes, and its settings and commands are hidden there.
   - **Cheetah / Pack in combat:** a blinking red warning at the top of the warning list while you're in combat with Aspect of the Cheetah or the Pack on (you get dazed when hit). Separate from the aspect icon's red flash; turn it off with *Warning: Cheetah/Pack in combat* or `/tony cheetahwarn`.
+  - **Pet health low:** a blinking warning at the top ("PET AT 25% HEALTH!") while your pet is below a percentage you choose, 33% unless you change it. Set it in `/tony` under *Warn when pet health is low*, or `/tony pethealth 25`; `/tony pethealth` on its own turns it on or off. Works even with the *no pet* warning turned off.
   - **Trueshot Aura missing:** once you've learned Trueshot Aura, a warning whenever it isn't on, in and out of combat (or only in combat if you tick *Only in combat*). A Trueshot Aura from another hunter counts. `/tony trueshot` turns it on or off.
 - **Any class:** fishing pole equipped in combat, not Well Fed, not Well Rested or under 3 stacks (the Cozy Sleeping Bag's XP buff, shown as e.g. "WELL RESTED 1/3"; only shown out of combat, below max level, when the bag is in your bags; the buff only adds XP, so it stops at max level).
 - **Herb / mineral tracking (any class):** once you've learned Find Herbs (Herbalism) or Find Minerals (Mining), a reminder when it isn't on. Out of combat only, and it still shows while mounted. If you have both, either one counts (only one tracking can be on at a time). Turn it off with *Warn when not tracking herbs/minerals* or `/tony tracking`.
@@ -92,6 +93,7 @@ The settings window (`/tony`) shows a line at the bottom saying whether Masque w
 /tony imbue           toggle the weapon imbue warning (shamans)
 /tony cheetah         toggle the Cheetah/Pack combat flash (hunters)
 /tony cheetahwarn     toggle the blinking Cheetah/Pack-in-combat warning (hunters)
+/tony pethealth [n]   toggle the pet health warning, or set its percentage, e.g. /tony pethealth 25 (hunters)
 /tony trueshot        toggle the Trueshot Aura missing warning (hunters)
 /tony aspecticon [n]  toggle the aspect icon, or set its size (hunters)
 /tony buffs           list your buffs (debugging)

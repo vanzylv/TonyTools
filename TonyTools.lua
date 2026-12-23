@@ -51,6 +51,8 @@ local hunterDefaults = {
     ammo             = true,   -- warn when ammo is low
     ammoThreshold    = 200,    -- warn at or below this many
     pet              = true,   -- warn when no pet is out (or it's dead)
+    petHealth        = true,   -- warn when the pet's health drops below petHealthPct
+    petHealthPct     = 33,     -- percent
     aspectIcon       = true,   -- show an icon of the current aspect
     aspectIconSize   = 40,     -- aspect icon size in pixels
     cheetahFlash     = true,   -- flash the aspect icon red in combat with Cheetah or Pack
@@ -1876,6 +1878,16 @@ if isHunter then
         if UnitIsDead("pet") then return "|cffff2020PET IS DEAD|r" end
     end
 
+    -- Pet health under the set percentage: the warning text, or nil
+    local function PetLowHealth()
+        if not UnitExists("pet") or UnitIsDead("pet") then return nil end
+        local hp, max = UnitHealth("pet") or 0, UnitHealthMax("pet") or 0
+        if max <= 0 then return nil end
+        local pct = hp / max * 100
+        if pct >= (db.petHealthPct or 33) then return nil end
+        return ("|cffff2020PET AT %d%% HEALTH!|r"):format(math.floor(pct + 0.5))
+    end
+
     -- Ammo field: count of the equipped ammo, coloured against the low-ammo warning threshold
     local fAmmo, UpdateAmmo
     do
@@ -2077,6 +2089,14 @@ if isHunter then
         if db.pet then
             local w = PetWarning()
             if w then msgs[#msgs + 1] = w end
+        end
+        -- pet health low: urgent, so it goes to the top and blinks
+        if db.petHealth then
+            local w = PetLowHealth()
+            if w then
+                table.insert(msgs, 1, w)
+                msgs.danger = true
+            end
         end
     end
 
@@ -2604,7 +2624,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(660, 780)
+panel:SetSize(660, 844)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -2669,6 +2689,7 @@ local function Check(key, label, indent, tip)
 end
 
 local thBox -- ammo threshold box (hunters only)
+local phBox -- pet health percent box (hunters only)
 if isHunter then
     Header("Hunter")
     Check("aspect", "Warn when no aspect is active")
@@ -2702,6 +2723,33 @@ if isHunter then
     end)
     y = y - 36
     Check("pet", "Warn when no pet is active")
+    Check("petHealth", "Warn when pet health is low", nil,
+        "Blinking warning at the top while your pet is below the percentage under this, in or out of combat.")
+    local phLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    phLabel:SetPoint("TOPLEFT", 46, y - 6)
+    phLabel:SetText("Warn below")
+    phBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+    phBox:SetSize(36, 20)
+    phBox:SetPoint("LEFT", phLabel, "RIGHT", 10, 0)
+    phBox:SetAutoFocus(false)
+    phBox:SetNumeric(true)
+    phBox:SetMaxLetters(2)
+    local phSuffix = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    phSuffix:SetPoint("LEFT", phBox, "RIGHT", 6, 0)
+    phSuffix:SetText("% health")
+    local function SavePetPct(self)
+        local n = tonumber(self:GetText())
+        if n and n >= 1 and n <= 99 then db.petHealthPct = math.floor(n) end
+        self:SetText(tostring(db.petHealthPct))
+        self:ClearFocus()
+        Update()
+    end
+    phBox:SetScript("OnEnterPressed", SavePetPct)
+    phBox:SetScript("OnEditFocusLost", SavePetPct)
+    phBox:SetScript("OnEscapePressed", function(self)
+        self:SetText(tostring(db.petHealthPct)); self:ClearFocus()
+    end)
+    y = y - 36
     Check("trueshot", "Warn when Trueshot Aura is missing", nil,
         "Only once you've learned Trueshot Aura. A Trueshot Aura from another hunter counts too.")
     Check("trueshotCombatOnly", "Only in combat", 24)
@@ -2932,6 +2980,7 @@ local function RefreshPanel()
         if db.trueshot then checks.trueshotCombatOnly:Enable() else checks.trueshotCombatOnly:Disable() end
         if db.aspectIcon then checks.cheetahFlash:Enable() else checks.cheetahFlash:Disable() end
         thBox:SetText(tostring(db.ammoThreshold))
+        phBox:SetText(tostring(db.petHealthPct))
     end
     if playerClass == "SHAMAN" then
         if db.weaponImbue then checks.weaponImbueCombatOnly:Enable() else checks.weaponImbueCombatOnly:Disable() end
@@ -3121,7 +3170,7 @@ end)
 ------------------------------------------------------------
 -- Slash commands: /tony opens settings; /tony <cmd> still works
 ------------------------------------------------------------
-local HUNTER_CMDS = { aspect = true, combat = true, ammo = true, pet = true, cheetah = true, cheetahwarn = true,
+local HUNTER_CMDS = { aspect = true, combat = true, ammo = true, pet = true, pethealth = true, cheetah = true, cheetahwarn = true,
                       trueshot = true, aspecticon = true }
 SLASH_TONYTOOLS1 = "/tony"
 SLASH_TONYTOOLS2 = "/tt"
@@ -3142,6 +3191,18 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "ammo" then
         local n = tonumber(arg)
         if n then db.ammoThreshold = math.max(1, math.floor(n)) else db.ammo = not db.ammo end
+    elseif cmd == "pethealth" then
+        local n = tonumber(arg)
+        if n and n >= 1 and n <= 99 then
+            db.petHealthPct = math.floor(n)
+            db.petHealth = true
+        elseif not n then
+            db.petHealth = not db.petHealth
+        end
+        Update()
+        if panel:IsShown() then RefreshPanel() end
+        Print(("pet health warning %s, below %d%% (e.g. /tony pethealth 25)"):format(
+            db.petHealth and "on" or "off", db.petHealthPct))
     elseif cmd == "pet" then
         db.pet = not db.pet
     elseif cmd == "buffs" then
@@ -3288,7 +3349,7 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "lock" then
         db.locked = true; ApplyLock()
     else
-        Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
+        Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | pethealth [%] | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
             .. (playerClass == "SHAMAN" and "imbue | " or "") .. "fed | rested | tracking | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
