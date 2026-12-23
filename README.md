@@ -90,6 +90,7 @@ The settings window (`/tony`) shows a line at the bottom saying whether Masque w
 /tony todo [text]     open the todo list, or add an item
 /tony fed             toggle the Well Fed warning
 /tony rested          toggle the Well Rested (sleeping bag) warning; also shows your level and the max level the addon sees
+/tony errors [clear]   list warning checks that failed (e.g. in a raid), or clear the list
 /tony tracking        toggle the herb / mineral tracking reminder
 /tony imbue           toggle the weapon imbue warning (shamans)
 /tony cheetah         toggle the Cheetah/Pack combat flash (hunters)
@@ -109,3 +110,7 @@ The settings window (`/tony`) shows a line at the bottom saying whether Masque w
 Settings live in `TonyToolsCharDB` (per character). Up to 0.9.15 they were shared by the whole
 account in `TonyToolsDB`; the first hunter to log in after updating takes those over, and the old
 table is kept as a backup.
+
+## If a warning looks wrong
+
+Each warning check runs on its own: if one fails, the others keep updating and nothing gets stuck on screen. Inside raids and dungeons the game can hide some combat information from addons (such as your pet's health or your buffs). A check that can't get what it needs stays quiet rather than guessing. The first time a check fails, TonyTools says so once in chat. `/tony errors` lists what failed, where and whether you were in combat, and the list survives a `/reload`. Please include it when you report a problem.

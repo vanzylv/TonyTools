@@ -75,6 +75,42 @@ if isHunter then
 end
 local Update -- forward declaration
 
+-- Each warning check runs through Try. If one fails (for example because the game hides some
+-- combat information from addons inside raids and dungeons), that check is skipped and the
+-- rest still update, so old warnings can't get stuck on screen. Failures are kept for
+-- /tony errors (and saved, so they survive a /reload).
+local Try
+do
+    local seen = {} -- one entry per check + message
+    local told = false
+    Try = function(name, fn, ...)
+        local ok, a, b = pcall(fn, ...)
+        if ok then return a, b end
+        local msg = tostring(a):gsub("^.-TonyTools%.lua:", "line ")
+        local key = name .. "|" .. msg
+        local e = seen[key]
+        if not e then
+            local zone = (GetInstanceInfo and select(1, GetInstanceInfo())) or (GetZoneText and GetZoneText()) or "?"
+            local instType = GetInstanceInfo and select(2, GetInstanceInfo()) or "?"
+            e = { check = name, msg = msg, count = 0, zone = zone, where = instType,
+                  combat = UnitAffectingCombat("player") and true or false, at = date("%H:%M:%S") }
+            seen[key] = e
+            if TonyToolsCharDB then
+                TonyToolsCharDB.errorLog = TonyToolsCharDB.errorLog or {}
+                local log = TonyToolsCharDB.errorLog
+                log[#log + 1] = e
+                while #log > 20 do table.remove(log, 1) end
+            end
+            if not told then
+                told = true
+                print("|cffabd473TonyTools|r: a warning check failed (" .. name .. "); the others keep working. Type /tony errors for details.")
+            end
+        end
+        e.count = e.count + 1
+        return nil
+    end
+end
+
 ------------------------------------------------------------
 -- API helpers (work across client API versions)
 ------------------------------------------------------------
@@ -721,7 +757,7 @@ local wasShowing = false
 
 Update = function()
     if not db then return end
-    if Hunter then Hunter.UpdateAspectIcon() end
+    if Hunter then Try("aspect icon", Hunter.UpdateAspectIcon) end
     if not db.locked then
         line1:SetText("|cffabd473TonyTools|r warnings")
         line2:SetText("Drag me, then lock in /tony")
@@ -734,40 +770,50 @@ Update = function()
 
     local msgs = {}
     -- any class: fishing pole still in hand when a fight starts
-    if db.fishing and UnitAffectingCombat("player") and not UnitIsDeadOrGhost("player")
-        and HasFishingPole() then
-        msgs[#msgs + 1] = "|cffff2020FISHING POLE EQUIPPED!|r"
-    end
+    Try("fishing pole", function()
+        if db.fishing and UnitAffectingCombat("player") and not UnitIsDeadOrGhost("player")
+            and HasFishingPole() then
+            msgs[#msgs + 1] = "|cffff2020FISHING POLE EQUIPPED!|r"
+        end
+    end)
     -- any class: Well Fed missing (not while eating, dead, mounted or flying)
-    if db.wellFed and not ShouldSuppress()
-        and (not db.wellFedCombatOnly or UnitAffectingCombat("player"))
-        and FedState() == "hungry" then
-        msgs[#msgs + 1] = "|cffffa020NOT WELL FED|r"
-    end
+    Try("well fed", function()
+        if db.wellFed and not ShouldSuppress()
+            and (not db.wellFedCombatOnly or UnitAffectingCombat("player"))
+            and FedState() == "hungry" then
+            msgs[#msgs + 1] = "|cffffa020NOT WELL FED|r"
+        end
+    end)
     -- any class: sleeping bag XP buff missing or under 3 stacks (only if you carry the bag).
     -- The buff only adds XP, so it's no use at max level and the warning stops there.
-    if db.wellRested and not ShouldSuppress() and not UnitAffectingCombat("player")
-        and not AtMaxLevel() and CarriesSleepingBag() then
-        local stacks = RestedStacks()
-        if stacks == 0 then
-            msgs[#msgs + 1] = "|cff60b0ffNOT WELL RESTED|r |cffc0c0c0(sleeping bag)|r"
-        elseif stacks and stacks < 3 then
-            msgs[#msgs + 1] = ("|cff60b0ffWELL RESTED %d/3|r"):format(stacks)
+    Try("well rested", function()
+        if db.wellRested and not ShouldSuppress() and not UnitAffectingCombat("player")
+            and not AtMaxLevel() and CarriesSleepingBag() then
+            local stacks = RestedStacks()
+            if stacks == 0 then
+                msgs[#msgs + 1] = "|cff60b0ffNOT WELL RESTED|r |cffc0c0c0(sleeping bag)|r"
+            elseif stacks and stacks < 3 then
+                msgs[#msgs + 1] = ("|cff60b0ffWELL RESTED %d/3|r"):format(stacks)
+            end
         end
-    end
+    end)
     -- any class: Find Herbs / Find Minerals learned but not on. Out of combat, and still shown
     -- while mounted (that's when you're out gathering), but not when dead or on a flight.
-    if db.tracking and not UnitAffectingCombat("player") and not UnitIsDeadOrGhost("player")
-        and not UnitOnTaxi("player") then
-        local w = TrackingWarning()
-        if w then msgs[#msgs + 1] = w end
-    end
+    Try("tracking", function()
+        if db.tracking and not UnitAffectingCombat("player") and not UnitIsDeadOrGhost("player")
+            and not UnitOnTaxi("player") then
+            local w = TrackingWarning()
+            if w then msgs[#msgs + 1] = w end
+        end
+    end)
     -- shamans: no weapon imbue (not while dead, mounted or on a flight)
-    if db.weaponImbue and not ShouldSuppress()
-        and (not db.weaponImbueCombatOnly or UnitAffectingCombat("player"))
-        and MissingImbue() then
-        msgs[#msgs + 1] = "|cff2a9cffNO WEAPON IMBUE|r"
-    end
+    Try("weapon imbue", function()
+        if db.weaponImbue and not ShouldSuppress()
+            and (not db.weaponImbueCombatOnly or UnitAffectingCombat("player"))
+            and MissingImbue() then
+            msgs[#msgs + 1] = "|cff2a9cffNO WEAPON IMBUE|r"
+        end
+    end)
     if Hunter and not ShouldSuppress() then Hunter.Warnings(msgs) end
     warn.danger = msgs.danger == true -- the top line blinks (see warn's OnUpdate)
 
@@ -1723,13 +1769,19 @@ if isHunter then
         return name, icon, spellId, true
     end
 
-    -- Active aspect: buff scan, overridden by a fresh cast if the buffs haven't caught up
+    -- Active aspect: buff scan, overridden by a fresh cast if the buffs haven't caught up.
+    -- The 5th value is true when the buffs couldn't be read and no cast is remembered, so the
+    -- aspect is unknown (not "none"): the no-aspect warning then stays quiet.
     local function ActiveAspect()
         local name, icon, spellId, ok, err = ScanAspect()
         local src = "buffs"
         if not ok then
             src = "cast (buff read failed: " .. tostring(err) .. ")"
-            if lastCast then name, icon, spellId = lastCast.name, lastCast.icon, nil else name = nil end
+            if lastCast then
+                name, icon, spellId = lastCast.name, lastCast.icon, nil
+            else
+                return nil, nil, nil, "unknown (buff read failed: " .. tostring(err) .. ")", true
+            end
         elseif lastCast and GetTime and GetTime() - lastCast.t < 2 and lastCast.name ~= name then
             src = "cast (buffs said " .. tostring(name) .. ")"
             name, icon, spellId = lastCast.name, lastCast.icon, nil
@@ -1898,7 +1950,12 @@ if isHunter then
     -- Pet health under the set percentage: the warning text, or nil
     local function PetLowHealth()
         if not UnitExists("pet") or UnitIsDead("pet") then return nil end
-        local hp, max = UnitHealth("pet") or 0, UnitHealthMax("pet") or 0
+        local hp, max = UnitHealth("pet"), UnitHealthMax("pet")
+        -- newer clients can hide health from addons in instances ("secret" values)
+        if issecretvalue and (issecretvalue(hp) or issecretvalue(max)) then
+            error("the game hides your pet's health from addons here", 0)
+        end
+        hp, max = hp or 0, max or 0
         if max <= 0 then return nil end
         local pct = hp / max * 100
         if pct >= (db.petHealthPct or 33) then return nil end
@@ -2080,35 +2137,47 @@ if isHunter then
     -- Adds the hunter warnings (no aspect, low ammo, pet) to the list on screen
     Hunter.Warnings = function(msgs)
         -- Cheetah or Pack on in combat: dazed when hit, so it goes to the top and blinks
-        if db.cheetahWarn and UnitAffectingCombat("player") then
-            cheetahName = cheetahName or SpellName(CHEETAH)
-            packName = packName or SpellName(PACK)
-            local name, _, spellId = ActiveAspect()
-            local which = name and DangerName(name, spellId)
-            if which then
-                table.insert(msgs, 1, "|cffff2020" .. which:upper() .. " IN COMBAT!|r")
-                msgs.danger = true
+        Try("cheetah/pack", function()
+            if db.cheetahWarn and UnitAffectingCombat("player") then
+                cheetahName = cheetahName or SpellName(CHEETAH)
+                packName = packName or SpellName(PACK)
+                local name, _, spellId = ActiveAspect()
+                local which = name and DangerName(name, spellId)
+                if which then
+                    table.insert(msgs, 1, "|cffff2020" .. which:upper() .. " IN COMBAT!|r")
+                    msgs.danger = true
+                end
             end
-        end
+        end)
         -- Trueshot Aura missing (in and out of combat, unless set to combat only)
-        if db.trueshot and (not db.trueshotCombatOnly or UnitAffectingCombat("player"))
-            and KnowsTrueshot() and not HasTrueshot() then
-            msgs[#msgs + 1] = "|cffffd100TRUESHOT AURA MISSING|r"
-        end
-        if db.aspect and KnowsAnAspect() and not ActiveAspect()
-            and (not db.aspectCombatOnly or InCombatLockdown()) then
-            msgs[#msgs + 1] = "|cffff2020NO ASPECT ACTIVE|r"
-        end
-        if db.ammo then
-            local w = AmmoWarning()
-            if w then msgs[#msgs + 1] = w end
-        end
-        if db.pet then
-            local w = PetWarning()
-            if w then msgs[#msgs + 1] = w end
-        end
+        Try("trueshot", function()
+            if db.trueshot and (not db.trueshotCombatOnly or UnitAffectingCombat("player"))
+                and KnowsTrueshot() and not HasTrueshot() then
+                msgs[#msgs + 1] = "|cffffd100TRUESHOT AURA MISSING|r"
+            end
+        end)
+        Try("no aspect", function()
+            if db.aspect and KnowsAnAspect() and (not db.aspectCombatOnly or InCombatLockdown()) then
+                local name, _, _, _, unknown = ActiveAspect()
+                if not name and not unknown then
+                    msgs[#msgs + 1] = "|cffff2020NO ASPECT ACTIVE|r"
+                end
+            end
+        end)
+        Try("ammo", function()
+            if db.ammo then
+                local w = AmmoWarning()
+                if w then msgs[#msgs + 1] = w end
+            end
+        end)
+        Try("pet", function()
+            if db.pet then
+                local w = PetWarning()
+                if w then msgs[#msgs + 1] = w end
+            end
+        end)
         -- pet health low: urgent, so it goes to the top and blinks, with its own sound
-        local low = db.petHealth and PetLowHealth()
+        local low = db.petHealth and Try("pet health", PetLowHealth)
         if low then
             table.insert(msgs, 1, low)
             msgs.danger = true
@@ -3266,6 +3335,20 @@ SlashCmdList.TONYTOOLS = function(input)
         Print(("pet health sound %s: %s (choose: /tony petsound 1-%d: %s; /tony petsound test)"):format(
             db.petHealthSound and "on" or "off", Hunter.PET_SOUNDS[db.petHealthSoundId or 1].name,
             #Hunter.PET_SOUNDS, table.concat(names, ", ")))
+    elseif cmd == "errors" then
+        local log = db.errorLog or {}
+        if arg == "clear" then
+            db.errorLog = {}
+            Print("error log cleared")
+        elseif #log == 0 then
+            Print("no failed checks logged.")
+        else
+            Print(("%d failed check(s), newest last (/tony errors clear to empty):"):format(#log))
+            for _, e in ipairs(log) do
+                print(("  %s [%s, %s%s] x%d: %s"):format(e.check, e.zone or "?", e.where or "?",
+                    e.combat and ", in combat" or "", e.count or 1, e.msg or "?"))
+            end
+        end
     elseif cmd == "pethealth" then
         local n = tonumber(arg)
         if n and n >= 1 and n <= 99 then
@@ -3425,7 +3508,7 @@ SlashCmdList.TONYTOOLS = function(input)
         db.locked = true; ApplyLock()
     else
         Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | pethealth [%] | petsound [1-4|test] | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
-            .. (playerClass == "SHAMAN" and "imbue | " or "") .. "fed | rested | tracking | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+            .. (playerClass == "SHAMAN" and "imbue | " or "") .. "fed | rested | tracking | errors [clear] | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end
