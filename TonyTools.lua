@@ -53,6 +53,9 @@ local hunterDefaults = {
     pet              = true,   -- warn when no pet is out (or it's dead)
     petHealth        = true,   -- warn when the pet's health drops below petHealthPct
     petHealthPct     = 33,     -- percent
+    petHealthSound   = true,   -- play a sound when the pet drops below petHealthPct
+    petHealthSoundId = 1,      -- which sound: index into Hunter.PET_SOUNDS
+    petHealthRepeat  = false,  -- play it again every few seconds while the pet stays low
     aspectIcon       = true,   -- show an icon of the current aspect
     aspectIconSize   = 40,     -- aspect icon size in pixels
     cheetahFlash     = true,   -- flash the aspect icon red in combat with Cheetah or Pack
@@ -1878,6 +1881,20 @@ if isHunter then
         if UnitIsDead("pet") then return "|cffff2020PET IS DEAD|r" end
     end
 
+    -- Sounds you can pick for the pet health warning (game sounds, so nothing to install)
+    local PET_SOUNDS = {
+        { name = "Raid warning", kit = "RAID_WARNING",          id = 8959 },
+        { name = "Ready check",  kit = "READY_CHECK",           id = 8960 },
+        { name = "Alarm clock",  kit = "ALARM_CLOCK_WARNING_3", id = 12889 },
+        { name = "Whisper",      kit = "TELL_MESSAGE",          id = 3081 },
+    }
+    local function PlayPetSound()
+        local snd = PET_SOUNDS[db.petHealthSoundId or 1] or PET_SOUNDS[1]
+        PlaySound((SOUNDKIT and SOUNDKIT[snd.kit]) or snd.id, "Master")
+    end
+    local PET_SOUND_REPEAT = 4 -- seconds between repeats
+    local petWasLow, petSoundAt = false, 0
+
     -- Pet health under the set percentage: the warning text, or nil
     local function PetLowHealth()
         if not UnitExists("pet") or UnitIsDead("pet") then return nil end
@@ -2090,14 +2107,18 @@ if isHunter then
             local w = PetWarning()
             if w then msgs[#msgs + 1] = w end
         end
-        -- pet health low: urgent, so it goes to the top and blinks
-        if db.petHealth then
-            local w = PetLowHealth()
-            if w then
-                table.insert(msgs, 1, w)
-                msgs.danger = true
+        -- pet health low: urgent, so it goes to the top and blinks, with its own sound
+        local low = db.petHealth and PetLowHealth()
+        if low then
+            table.insert(msgs, 1, low)
+            msgs.danger = true
+            local now = GetTime()
+            if db.petHealthSound and (not petWasLow or (db.petHealthRepeat and now - petSoundAt >= PET_SOUND_REPEAT)) then
+                PlayPetSound()
+                petSoundAt = now
             end
         end
+        petWasLow = low and true or false
     end
 
     -- Remembers the last aspect cast (UNIT_SPELLCAST_SUCCEEDED)
@@ -2108,6 +2129,10 @@ if isHunter then
             AspectLog("cast " .. name .. " (" .. tostring(spellId) .. ")")
         end
     end
+
+    -- Pet health sound: the list, and playing the chosen one (settings window, /tony petsound)
+    Hunter.PET_SOUNDS = PET_SOUNDS
+    Hunter.PlayPetSound = PlayPetSound
 
     -- For /tony buffs
     Hunter.IsAspect = function(name) return aspectNames[name] end
@@ -2624,7 +2649,7 @@ mmb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 -- Settings window
 ------------------------------------------------------------
 local panel = CreateFrame("Frame", "TonyToolsSettings", UIParent, "BasicFrameTemplateWithInset")
-panel:SetSize(660, 844)
+panel:SetSize(660, 900)
 panel:SetPoint("CENTER")
 panel:SetFrameStrata("DIALOG")
 panel:SetMovable(true)
@@ -2750,6 +2775,25 @@ if isHunter then
         self:SetText(tostring(db.petHealthPct)); self:ClearFocus()
     end)
     y = y - 36
+    Check("petHealthSound", "Play a sound", 24)
+    -- which sound: click to step through them; each one plays so you can hear it
+    local sndBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    sndBtn:SetSize(118, 20)
+    sndBtn:SetPoint("TOPLEFT", 200, y + 25)
+    sndBtn:SetScript("OnClick", function(self)
+        db.petHealthSoundId = (db.petHealthSoundId or 1) % #Hunter.PET_SOUNDS + 1
+        self:SetText(Hunter.PET_SOUNDS[db.petHealthSoundId].name)
+        Hunter.PlayPetSound()
+    end)
+    sndBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Pet health sound", 1, 1, 1)
+        GameTooltip:AddLine("Click for the next sound. Each one plays so you can hear it.", 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    sndBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    phBox.soundBtn = sndBtn
+    Check("petHealthRepeat", "Repeat every few seconds while low", 48)
     Check("trueshot", "Warn when Trueshot Aura is missing", nil,
         "Only once you've learned Trueshot Aura. A Trueshot Aura from another hunter counts too.")
     Check("trueshotCombatOnly", "Only in combat", 24)
@@ -2981,6 +3025,14 @@ local function RefreshPanel()
         if db.aspectIcon then checks.cheetahFlash:Enable() else checks.cheetahFlash:Disable() end
         thBox:SetText(tostring(db.ammoThreshold))
         phBox:SetText(tostring(db.petHealthPct))
+        local snd = Hunter.PET_SOUNDS[db.petHealthSoundId or 1] or Hunter.PET_SOUNDS[1]
+        phBox.soundBtn:SetText(snd.name)
+        if db.petHealth then checks.petHealthSound:Enable() else checks.petHealthSound:Disable() end
+        if db.petHealth and db.petHealthSound then
+            checks.petHealthRepeat:Enable(); phBox.soundBtn:Enable()
+        else
+            checks.petHealthRepeat:Disable(); phBox.soundBtn:Disable()
+        end
     end
     if playerClass == "SHAMAN" then
         if db.weaponImbue then checks.weaponImbueCombatOnly:Enable() else checks.weaponImbueCombatOnly:Disable() end
@@ -3017,7 +3069,13 @@ resetBtn:SetScript("OnClick", function()
     Print("settings reset")
 end)
 
-panel:SetScript("OnShow", RefreshPanel)
+panel:SetScript("OnShow", function()
+    -- shrink the window to fit shorter screens (it's tall for hunters)
+    local room = (UIParent:GetHeight() or 0) - 40
+    local h = panel:GetHeight() or 0
+    panel:SetScale((room > 0 and h > room) and room / h or 1)
+    RefreshPanel()
+end)
 
 TogglePanel = function()
     if panel:IsShown() then panel:Hide() else panel:Show() end
@@ -3170,7 +3228,8 @@ end)
 ------------------------------------------------------------
 -- Slash commands: /tony opens settings; /tony <cmd> still works
 ------------------------------------------------------------
-local HUNTER_CMDS = { aspect = true, combat = true, ammo = true, pet = true, pethealth = true, cheetah = true, cheetahwarn = true,
+local HUNTER_CMDS = { aspect = true, combat = true, ammo = true, pet = true, pethealth = true, petsound = true,
+                      cheetah = true, cheetahwarn = true,
                       trueshot = true, aspecticon = true }
 SLASH_TONYTOOLS1 = "/tony"
 SLASH_TONYTOOLS2 = "/tt"
@@ -3191,6 +3250,22 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "ammo" then
         local n = tonumber(arg)
         if n then db.ammoThreshold = math.max(1, math.floor(n)) else db.ammo = not db.ammo end
+    elseif cmd == "petsound" then
+        if arg == "test" then
+            Hunter.PlayPetSound()
+        elseif tonumber(arg) and Hunter.PET_SOUNDS[tonumber(arg)] then
+            db.petHealthSoundId = tonumber(arg)
+            db.petHealthSound = true
+            Hunter.PlayPetSound()
+        else
+            db.petHealthSound = not db.petHealthSound
+        end
+        if panel:IsShown() then RefreshPanel() end
+        local names = {}
+        for i, snd in ipairs(Hunter.PET_SOUNDS) do names[#names + 1] = i .. " " .. snd.name end
+        Print(("pet health sound %s: %s (choose: /tony petsound 1-%d: %s; /tony petsound test)"):format(
+            db.petHealthSound and "on" or "off", Hunter.PET_SOUNDS[db.petHealthSoundId or 1].name,
+            #Hunter.PET_SOUNDS, table.concat(names, ", ")))
     elseif cmd == "pethealth" then
         local n = tonumber(arg)
         if n and n >= 1 and n <= 99 then
@@ -3349,7 +3424,7 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "lock" then
         db.locked = true; ApplyLock()
     else
-        Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | pethealth [%] | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
+        Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | pethealth [%] | petsound [1-4|test] | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
             .. (playerClass == "SHAMAN" and "imbue | " or "") .. "fed | rested | tracking | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
