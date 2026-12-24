@@ -1943,9 +1943,17 @@ if isHunter then
             { name = "Alarm clock",  kit = "ALARM_CLOCK_WARNING_3", id = 12889 },
             { name = "Whisper",      kit = "TELL_MESSAGE",          id = 3081 },
         }
+        -- Plays the chosen sound on the Master channel. Keeps what happened for /tony petsound:
+        -- PlaySound says whether the game will actually play it (no when sound is switched off).
+        local lastPetSound
         local function PlayPetSound()
             local snd = PET_SOUNDS[db.petHealthSoundId or 1] or PET_SOUNDS[1]
-            PlaySound((SOUNDKIT and SOUNDKIT[snd.kit]) or snd.id, "Master")
+            local id = (SOUNDKIT and SOUNDKIT[snd.kit]) or snd.id
+            local ok, willPlay = pcall(PlaySound, id, "Master")
+            lastPetSound = { at = date("%H:%M:%S"), name = snd.name, id = id,
+                             result = not ok and ("error: " .. tostring(willPlay))
+                                 or (willPlay == false and "the game would not play it") or "played" }
+            return lastPetSound
         end
         local PET_SOUND_REPEAT = 4 -- seconds between repeats
         local petWasLow, petSoundAt = false, 0
@@ -2047,6 +2055,7 @@ if isHunter then
             petWasLow = low and true or false
         end
 
+        Hunter.LastPetSound = function() return lastPetSound end
         return PetLowHealth, petAlert, function() return petHealthMode end, PetSound, PET_SOUNDS, PlayPetSound
     end)()
 
@@ -3417,15 +3426,26 @@ SlashCmdList.TONYTOOLS = function(input)
             db.petHealthSoundId = tonumber(arg)
             db.petHealthSound = true
             Hunter.PlayPetSound()
-        else
-            db.petHealthSound = not db.petHealthSound
-        end
+        elseif arg == "on" or arg == "off" then
+            db.petHealthSound = (arg == "on")
+        end -- no argument: just show the status
         if panel:IsShown() then RefreshPanel() end
         local names = {}
         for i, snd in ipairs(Hunter.PET_SOUNDS) do names[#names + 1] = i .. " " .. snd.name end
-        Print(("pet health sound %s: %s (choose: /tony petsound 1-%d: %s; /tony petsound test)"):format(
+        Print(("pet health sound %s: %s (/tony petsound on|off|test, or pick 1-%d: %s)"):format(
             db.petHealthSound and "on" or "off", Hunter.PET_SOUNDS[db.petHealthSoundId or 1].name,
             #Hunter.PET_SOUNDS, table.concat(names, ", ")))
+        local last = Hunter.LastPetSound()
+        if last then
+            print(("  last sound: %s (id %s) at %s: %s"):format(last.name, tostring(last.id), last.at, last.result))
+        else
+            print("  no pet sound played yet this session")
+        end
+        if not db.petHealth then print("  note: the pet health warning itself is off (/tony pethealth)") end
+        local vol = GetCVar and GetCVar("Sound_EnableAllSound")
+        local master = GetCVar and GetCVar("Sound_MasterVolume")
+        if vol == "0" then print("  note: game sound is switched off (System > Sound > Enable Sound)") end
+        if master and tonumber(master) and tonumber(master) < 0.05 then print("  note: master volume is at " .. master) end
     elseif cmd == "errors" then
         local log = db.errorLog or {}
         if arg == "clear" then
@@ -3445,9 +3465,9 @@ SlashCmdList.TONYTOOLS = function(input)
         if n and n >= 1 and n <= 99 then
             db.petHealthPct = math.floor(n)
             db.petHealth = true
-        elseif not n then
-            db.petHealth = not db.petHealth
-        end
+        elseif arg == "on" or arg == "off" then
+            db.petHealth = (arg == "on")
+        end -- no argument: just show the status
         Update()
         if panel:IsShown() then RefreshPanel() end
         local modes = {
@@ -3457,7 +3477,7 @@ SlashCmdList.TONYTOOLS = function(input)
             unavailable = "the game hides your pet's health and offers no way to show it",
             none = "not checked yet (summon your pet)",
         }
-        Print(("pet health warning %s, below %d%% (e.g. /tony pethealth 25). Mode: %s"):format(
+        Print(("pet health warning %s, below %d%% (/tony pethealth on|off, or a number e.g. 25). Mode: %s"):format(
             db.petHealth and "on" or "off", db.petHealthPct, modes[Hunter.PetHealthMode()] or "?"))
     elseif cmd == "pet" then
         db.pet = not db.pet
@@ -3605,7 +3625,7 @@ SlashCmdList.TONYTOOLS = function(input)
     elseif cmd == "lock" then
         db.locked = true; ApplyLock()
     else
-        Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | pethealth [%] | petsound [1-4|test] | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
+        Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | pethealth [on|off|%] | petsound [on|off|1-4|test] | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
             .. (playerClass == "SHAMAN" and "imbue | " or "") .. "fed | rested | tracking | errors [clear] | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
