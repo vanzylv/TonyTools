@@ -1933,34 +1933,122 @@ if isHunter then
         if UnitIsDead("pet") then return "|cffff2020PET IS DEAD|r" end
     end
 
-    -- Sounds you can pick for the pet health warning (game sounds, so nothing to install)
-    local PET_SOUNDS = {
-        { name = "Raid warning", kit = "RAID_WARNING",          id = 8959 },
-        { name = "Ready check",  kit = "READY_CHECK",           id = 8960 },
-        { name = "Alarm clock",  kit = "ALARM_CLOCK_WARNING_3", id = 12889 },
-        { name = "Whisper",      kit = "TELL_MESSAGE",          id = 3081 },
-    }
-    local function PlayPetSound()
-        local snd = PET_SOUNDS[db.petHealthSoundId or 1] or PET_SOUNDS[1]
-        PlaySound((SOUNDKIT and SOUNDKIT[snd.kit]) or snd.id, "Master")
-    end
-    local PET_SOUND_REPEAT = 4 -- seconds between repeats
-    local petWasLow, petSoundAt = false, 0
-
-    -- Pet health under the set percentage: the warning text, or nil
-    local function PetLowHealth()
-        if not UnitExists("pet") or UnitIsDead("pet") then return nil end
-        local hp, max = UnitHealth("pet"), UnitHealthMax("pet")
-        -- newer clients can hide health from addons in instances ("secret" values)
-        if issecretvalue and (issecretvalue(hp) or issecretvalue(max)) then
-            error("the game hides your pet's health from addons here", 0)
+    -- Pet health check, built in a function of its own (keeps the main chunk under Lua's
+    -- 200-local limit). Gives back the check, the visual alert frame and the current mode.
+    local PetLowHealth, petAlert, GetPetHealthMode, PetSound, PET_SOUNDS, PlayPetSound = (function()
+        -- Sounds you can pick for the pet health warning (game sounds, so nothing to install)
+        local PET_SOUNDS = {
+            { name = "Raid warning", kit = "RAID_WARNING",          id = 8959 },
+            { name = "Ready check",  kit = "READY_CHECK",           id = 8960 },
+            { name = "Alarm clock",  kit = "ALARM_CLOCK_WARNING_3", id = 12889 },
+            { name = "Whisper",      kit = "TELL_MESSAGE",          id = 3081 },
+        }
+        local function PlayPetSound()
+            local snd = PET_SOUNDS[db.petHealthSoundId or 1] or PET_SOUNDS[1]
+            PlaySound((SOUNDKIT and SOUNDKIT[snd.kit]) or snd.id, "Master")
         end
-        hp, max = hp or 0, max or 0
-        if max <= 0 then return nil end
-        local pct = hp / max * 100
-        if pct >= (db.petHealthPct or 33) then return nil end
-        return ("|cffff2020PET AT %d%% HEALTH!|r"):format(math.floor(pct + 0.5))
-    end
+        local PET_SOUND_REPEAT = 4 -- seconds between repeats
+        local petWasLow, petSoundAt = false, 0
+
+        -- Pet health under the set percentage: the warning text, or nil
+
+        -- Newer clients can hide health from addons ("secret" values): the addon can't read or
+        -- compare it. Three ways to get at the pet's health, best first:
+        --   "health"  UnitHealth / UnitHealthMax can be read: full warning, blink and sound.
+        --   "percent" UnitHealthPercent can be read: the same.
+        --   "visual"  both hidden: the game itself fades a "PET HEALTH LOW!" line in and out
+        --             through a curve (below the threshold = visible). TonyTools never learns
+        --             the number, so this mode has no blink, no sound and no exact percent.
+        local function Hidden(v) return issecretvalue and v ~= nil and issecretvalue(v) end
+        local petHealthMode = "none" -- shown by /tony pethealth
+
+        -- the visual fallback: its own line just above the warnings
+        local petAlert = CreateFrame("Frame", "TonyToolsPetAlert", UIParent)
+        petAlert:SetSize(400, 30)
+        petAlert:SetPoint("BOTTOM", warn, "TOP", 0, 2)
+        petAlert:SetFrameStrata("HIGH")
+        local petAlertText = petAlert:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+        petAlertText:SetPoint("CENTER")
+        petAlertText:SetText("|cffff2020PET HEALTH LOW!|r")
+        petAlert:Hide()
+        local alertCurve, alertCurvePct
+
+        -- Builds (once per threshold) a curve that maps health 0..1 to alpha: 1 below the
+        -- threshold, 0 at or above it
+        local function AlertCurve()
+            local pct = db.petHealthPct or 33
+            if alertCurve and alertCurvePct == pct then return alertCurve end
+            if not (C_CurveUtil and C_CurveUtil.CreateCurve) then return nil end
+            local c = C_CurveUtil.CreateCurve()
+            if c.SetType and Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step then
+                c:SetType(Enum.LuaCurveType.Step)
+            end
+            local t = pct / 100
+            c:AddPoint(0, 1)
+            c:AddPoint(math.max(0, t - 0.0001), 1)
+            c:AddPoint(t, 0)
+            c:AddPoint(1, 0)
+            alertCurve, alertCurvePct = c, pct
+            return c
+        end
+
+        local function HidePetAlert() petAlert:Hide() end
+
+        -- Pet health under the set percentage: the warning text, or nil. In "visual" mode it
+        -- returns nil and drives the separate alert line instead.
+        local function PetLowHealth()
+            if not UnitExists("pet") or UnitIsDead("pet") then HidePetAlert() return nil end
+            local frac
+            local hp, max = UnitHealth("pet"), UnitHealthMax("pet")
+            if not Hidden(hp) and not Hidden(max) then
+                petHealthMode = "health"
+                hp, max = hp or 0, max or 0
+                if max <= 0 then HidePetAlert() return nil end
+                frac = hp / max
+            elseif UnitHealthPercent then
+                local p = UnitHealthPercent("pet", true)
+                if p ~= nil and not Hidden(p) then
+                    petHealthMode = "percent"
+                    frac = (p > 1) and p / 100 or p -- 0..1 on current clients; allow 0..100 too
+                else
+                    -- both hidden: let the game fade the alert line in and out
+                    local curve = AlertCurve()
+                    if not curve then
+                        petHealthMode = "unavailable"
+                        HidePetAlert()
+                        error("the game hides your pet's health and has no way to show it", 0)
+                    end
+                    petHealthMode = "visual"
+                    local alpha = UnitHealthPercent("pet", true, curve)
+                    petAlert:Show()
+                    petAlert:SetAlpha(alpha) -- the game accepts its hidden value here
+                    return nil
+                end
+            else
+                petHealthMode = "unavailable"
+                HidePetAlert()
+                error("the game hides your pet's health from addons here", 0)
+            end
+            HidePetAlert()
+            local pct = frac * 100
+            if pct >= (db.petHealthPct or 33) then return nil end
+            return ("|cffff2020PET AT %d%% HEALTH!|r"):format(math.floor(pct + 0.5))
+        end
+        -- Plays the pet sound when the pet first drops below the threshold, and again every few
+        -- seconds while it stays low if repeat is on. low = whether the warning is showing.
+        local function PetSound(low)
+            if low then
+                local now = GetTime()
+                if db.petHealthSound and (not petWasLow or (db.petHealthRepeat and now - petSoundAt >= PET_SOUND_REPEAT)) then
+                    PlayPetSound()
+                    petSoundAt = now
+                end
+            end
+            petWasLow = low and true or false
+        end
+
+        return PetLowHealth, petAlert, function() return petHealthMode end, PetSound, PET_SOUNDS, PlayPetSound
+    end)()
 
     -- Ammo field: count of the equipped ammo, coloured against the low-ammo warning threshold
     local fAmmo, UpdateAmmo
@@ -2105,27 +2193,30 @@ if isHunter then
         end
     end
 
-    -- Trueshot Aura (Marksmanship talent): all ranks, and the name as a fallback
-    local TRUESHOT_IDS = { 19506, 20905, 20906 }
-    local trueshotName
-    local function KnowsTrueshot()
-        for _, id in ipairs(TRUESHOT_IDS) do
-            if IsPlayerSpell(id) then return true end
-        end
-        return false
-    end
-    local function HasTrueshot()
-        trueshotName = trueshotName or SpellName(TRUESHOT_IDS[1])
-        for i = 1, 40 do
-            local name, _, spellId = BuffInfo("player", i)
-            if not name then break end
-            if name == trueshotName then return true end
+    local KnowsTrueshot, HasTrueshot = (function()
+        -- Trueshot Aura (Marksmanship talent): all ranks, and the name as a fallback
+        local TRUESHOT_IDS = { 19506, 20905, 20906 }
+        local trueshotName
+        local function KnowsTrueshot()
             for _, id in ipairs(TRUESHOT_IDS) do
-                if spellId == id then return true end
+                if IsPlayerSpell(id) then return true end
             end
+            return false
         end
-        return false
-    end
+        local function HasTrueshot()
+            trueshotName = trueshotName or SpellName(TRUESHOT_IDS[1])
+            for i = 1, 40 do
+                local name, _, spellId = BuffInfo("player", i)
+                if not name then break end
+                if name == trueshotName then return true end
+                for _, id in ipairs(TRUESHOT_IDS) do
+                    if spellId == id then return true end
+                end
+            end
+            return false
+        end
+        return KnowsTrueshot, HasTrueshot
+    end)()
 
     -- What the rest of the addon may call
     Hunter.aspectFrame = aspectFrame
@@ -2177,17 +2268,13 @@ if isHunter then
             end
         end)
         -- pet health low: urgent, so it goes to the top and blinks, with its own sound
+        if not db.petHealth then petAlert:Hide() end
         local low = db.petHealth and Try("pet health", PetLowHealth)
         if low then
             table.insert(msgs, 1, low)
             msgs.danger = true
-            local now = GetTime()
-            if db.petHealthSound and (not petWasLow or (db.petHealthRepeat and now - petSoundAt >= PET_SOUND_REPEAT)) then
-                PlayPetSound()
-                petSoundAt = now
-            end
         end
-        petWasLow = low and true or false
+        PetSound(low)
     end
 
     -- Remembers the last aspect cast (UNIT_SPELLCAST_SUCCEEDED)
@@ -2198,6 +2285,10 @@ if isHunter then
             AspectLog("cast " .. name .. " (" .. tostring(spellId) .. ")")
         end
     end
+
+    -- How the pet's health is being read (for /tony pethealth), and the visual alert frame
+    Hunter.PetHealthMode = GetPetHealthMode
+    Hunter.petAlert = petAlert
 
     -- Pet health sound: the list, and playing the chosen one (settings window, /tony petsound)
     Hunter.PET_SOUNDS = PET_SOUNDS
@@ -2626,7 +2717,7 @@ local function ApplyScale()
     local scale = db.scale or 1
     warn:SetScale(scale)
     todo:SetScale(scale)
-    if Hunter then Hunter.aspectFrame:SetScale(scale) end
+    if Hunter then Hunter.aspectFrame:SetScale(scale); Hunter.petAlert:SetScale(scale) end
 end
 
 -- Showing/hiding the bar touches the secure Hearthstone button, so it waits for combat to end
@@ -3359,8 +3450,15 @@ SlashCmdList.TONYTOOLS = function(input)
         end
         Update()
         if panel:IsShown() then RefreshPanel() end
-        Print(("pet health warning %s, below %d%% (e.g. /tony pethealth 25)"):format(
-            db.petHealth and "on" or "off", db.petHealthPct))
+        local modes = {
+            health = "reads your pet's health: full warning with blink and sound",
+            percent = "reads your pet's health percent: full warning with blink and sound",
+            visual = "the game hides your pet's health, so the game itself shows 'PET HEALTH LOW!' (no sound or blink)",
+            unavailable = "the game hides your pet's health and offers no way to show it",
+            none = "not checked yet (summon your pet)",
+        }
+        Print(("pet health warning %s, below %d%% (e.g. /tony pethealth 25). Mode: %s"):format(
+            db.petHealth and "on" or "off", db.petHealthPct, modes[Hunter.PetHealthMode()] or "?"))
     elseif cmd == "pet" then
         db.pet = not db.pet
     elseif cmd == "buffs" then
