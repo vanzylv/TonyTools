@@ -14,10 +14,13 @@ local defaults = {
     fishing          = true,   -- warn when a fishing pole is equipped in combat
     wellFed          = true,   -- warn when the Well Fed buff is missing
     wellFedCombatOnly = false, -- only show the Well Fed warning in combat
-    wellRested       = true,
+    wellRested       = true,   -- warn when the sleeping bag's Well Rested buff is missing or under 3 stacks
+    napTimer         = true,   -- countdown per stack (and total) while lying on the sleeping bag
+    napRemind        = true,   -- remind you before the Well Rested buff runs out
+    napRemindMin     = 5,      -- minutes before it runs out
     tracking         = true,   -- warn when you know Find Herbs / Find Minerals and neither is on
     weaponImbue      = true,   -- shamans: warn when the main-hand weapon has no imbue
-    weaponImbueCombatOnly = false, -- shamans: only show the imbue warning in combat   -- warn when the sleeping bag's Well Rested buff is missing
+    weaponImbueCombatOnly = false, -- shamans: only show the imbue warning in combat
     sound            = true,   -- play a sound when a warning appears
     profs            = true,   -- show professions on the data bar
     bar              = true,   -- data bar along the top of the screen
@@ -672,26 +675,28 @@ local function IsWellRestedName(n)
     return n and n:lower():gsub("[^a-z]", "") == "wellrested"
 end
 
--- Returns the stack count (0 when the buff is missing); nil if buffs can't be read
+-- Returns the stack count (0 when the buff is missing), when it runs out and when it was last
+-- applied (both in GetTime() seconds, nil if unknown). Nothing at all if buffs can't be read.
 local function RestedStacks()
-    local ok, res = pcall(function()
+    local ok, res, expires, applied = pcall(function()
         for i = 1, 40 do
-            local name, count, duration
+            local name, count, duration, ends
             if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
                 local a = C_UnitAuras.GetBuffDataByIndex("player", i)
-                if a then name, count, duration = a.name, a.applications, a.duration end
+                if a then name, count, duration, ends = a.name, a.applications, a.duration, a.expirationTime end
             elseif UnitBuff then
                 local _
-                name, _, count, _, duration = UnitBuff("player", i)
+                name, _, count, _, duration, ends = UnitBuff("player", i)
             end
             if not name then break end
             if IsWellRestedName(name) and (duration == nil or duration > 0) then
-                return math.max(count or 1, 1)
+                if not (ends and ends > 0) then ends = nil end
+                return math.max(count or 1, 1), ends, ends and duration and ends - duration or nil
             end
         end
         return 0
     end)
-    if ok then return res end
+    if ok then return res, expires, applied end
 end
 
 -- Only nag characters that actually carry the sleeping bag. Rescanned when the bags change.
@@ -719,6 +724,216 @@ local function ShouldSuppress()
     return UnitIsDeadOrGhost("player") or UnitOnTaxi("player")
         or (IsMounted and IsMounted())
         or (UnitInVehicle and UnitInVehicle("player"))
+end
+
+-- Sleeping bag countdown and reminder (any class).
+-- Lying on the bag gives one stack a minute, up to 3. All stacks share one 2 hour timer, and with
+-- 3 stacks already up, one minute refreshes the lot. The game doesn't tell addons how far through
+-- the minute you are, so the start is worked out: from the bag's own effect on you ("Resting") or
+-- from using the bag, once you stand still; then every stack gained sets the clock exactly.
+local Nap = {}
+do
+    local STACK_TIME, MAX_STACKS, GRACE = 60, 3, 6
+    local BAG_ITEM, TICK_AURA = 211527, 429960 -- the item; its hidden "a stack every minute" effect
+    local BAR_W, NAP_BAR_H, GAP = 86, 18, 4
+    local start         -- when the current minute began; nil when not on the bag
+    local refresh       -- true when 3 stacks were already up, so this minute refreshes them
+    local doneAt        -- when the third stack (or the refresh) came in
+    local gaveUp        -- a minute passed without a stack: not on the bag after all, wait for a move
+    local stoodAt = 0   -- when you last stopped moving
+    local auraAt        -- when the bag's effect was first seen on you
+    local usedAt        -- when you put the bag down
+    local lastApplied   -- when the buff was last applied, as far as we've seen
+    local stacks = 0
+    local testUntil, testFrom
+
+    local f = CreateFrame("Frame", "TonyToolsNap", UIParent)
+    f:SetSize(BAR_W * 3 + GAP * 2, 40)
+    f:SetPoint("TOP", warn, "BOTTOM", 0, -4) -- moves along with the warnings
+    f:Hide()
+    Nap.frame = f
+
+    local bars = {}
+    for i = 1, MAX_STACKS do
+        local b = CreateFrame("StatusBar", nil, f)
+        b:SetSize(BAR_W, NAP_BAR_H)
+        b:SetPoint("TOPLEFT", (i - 1) * (BAR_W + GAP), 0)
+        b:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+        b:SetMinMaxValues(0, STACK_TIME)
+        local bg = b:CreateTexture(nil, "BACKGROUND")
+        bg:SetPoint("TOPLEFT", -1, 1); bg:SetPoint("BOTTOMRIGHT", 1, -1)
+        bg:SetColorTexture(0, 0, 0, 0.7)
+        b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        b.text:SetPoint("CENTER")
+        bars[i] = b
+    end
+    local total = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    total:SetPoint("TOP", f, "TOP", 0, -NAP_BAR_H - 6)
+
+    local function Clock(sec)
+        sec = math.max(0, math.ceil(sec))
+        return ("%d:%02d"):format(math.floor(sec / 60), sec % 60)
+    end
+    Nap.Clock = Clock
+
+    -- have: stacks so far; gone: seconds into the current minute; all: one minute refreshes all 3
+    local function Draw(have, gone, all)
+        gone = math.max(0, math.min(STACK_TIME, gone))
+        for i, b in ipairs(bars) do
+            local current = all or i == have + 1
+            if not all and i <= have then
+                b:SetValue(STACK_TIME)
+                b:SetStatusBarColor(0.25, 0.70, 0.25)
+                b.text:SetText(i .. ": done")
+            else
+                b:SetValue(current and gone or 0)
+                b:SetStatusBarColor(0.25, 0.55, 0.95)
+                b.text:SetText(i .. ": " .. Clock(current and STACK_TIME - gone or STACK_TIME))
+            end
+        end
+        if all then
+            total:SetText("|cff60b0ffRefresh in " .. Clock(STACK_TIME - gone) .. "|r")
+        elseif have >= MAX_STACKS then
+            total:SetText("|cff40e040Well Rested 3/3|r")
+        else
+            total:SetText("|cff60b0ffTotal " .. Clock((MAX_STACKS - have) * STACK_TIME - gone) .. "|r")
+        end
+    end
+
+    -- The bag's effect on you. Returns true if it's there.
+    local function BagAura()
+        local ok, found = pcall(function()
+            for i = 1, 40 do
+                local name, _, id = BuffInfo("player", i)
+                if not name then return false end
+                if id == TICK_AURA or name == "Resting" then return true end
+            end
+            return false
+        end)
+        return ok and found
+    end
+
+    local function Stop() start, refresh, doneAt = nil, nil, nil end
+
+    -- Works out where we are. True while the countdown should be on screen.
+    local function Track(now)
+        local moving = (GetUnitSpeed and (GetUnitSpeed("player") or 0) > 0)
+        if moving then stoodAt, gaveUp = now, nil end
+        local n, _, applied = RestedStacks()
+        if n then
+            -- A stack that came in just now. Going by when it was applied means logging in or a
+            -- loading screen, where an older buff appears again, never looks like a new stack.
+            local gained = applied and now - applied < 3
+                and (not lastApplied or applied > lastApplied + 5)
+            lastApplied = applied or lastApplied
+            stacks = math.min(n, MAX_STACKS)
+            if gained and not moving then
+                usedAt, gaveUp = nil, nil
+                refresh = nil
+                if stacks >= MAX_STACKS then start, doneAt = nil, now else start = applied end
+            end
+        end
+        if BagAura() then
+            auraAt = auraAt or now
+        elseif auraAt then -- off the bag, or it was packed up
+            auraAt, usedAt = nil, nil
+            if not doneAt then Stop() end
+        end
+        if moving or UnitAffectingCombat("player") or UnitIsDeadOrGhost("player")
+            or (IsMounted and IsMounted()) or AtMaxLevel() then
+            Stop()
+            return false
+        end
+        if doneAt then return now - doneAt < 4 end -- stays set, so nothing restarts until you move
+        if not start and not gaveUp then
+            if usedAt and now - usedAt > STACK_TIME then usedAt = nil end
+            local from = auraAt or usedAt
+            if from then
+                start = math.max(from, stoodAt)
+                refresh = stacks >= MAX_STACKS
+            end
+        end
+        if start and now - start > STACK_TIME + GRACE then
+            Stop()
+            gaveUp, usedAt = true, nil
+        end
+        return start ~= nil
+    end
+
+    -- Called every second, on every aura change, and often while the countdown is showing.
+    function Nap.Tick()
+        if not db then return end
+        local now = GetTime()
+        local active = Track(now)
+        Nap.active = active and db.napTimer
+        if testUntil and now >= testUntil then testUntil = nil end
+        if testUntil then
+            local t = (now - testFrom) * 12 -- the 3 minutes in 15 seconds
+            local have = math.min(MAX_STACKS, math.floor(t / STACK_TIME))
+            Draw(have, t - have * STACK_TIME)
+            f:Show()
+        elseif not db.locked and db.napTimer then
+            Draw(1, 18) -- sample while you're moving the displays
+            f:Show()
+        elseif Nap.active then
+            Draw(doneAt and MAX_STACKS or stacks, start and now - start or 0, refresh)
+            f:Show()
+        else
+            f:Hide()
+        end
+    end
+
+    function Nap.Test()
+        testFrom = GetTime()
+        testUntil = testFrom + 18
+        Nap.Tick()
+    end
+
+    local wait = 0
+    f:SetScript("OnUpdate", function(_, elapsed)
+        wait = wait + elapsed
+        if wait < 0.1 then return end
+        wait = 0
+        Try("sleeping bag countdown", Nap.Tick)
+    end)
+
+    local ev = CreateFrame("Frame")
+    for _, e in ipairs({ "PLAYER_STARTED_MOVING", "PLAYER_STOPPED_MOVING" }) do pcall(ev.RegisterEvent, ev, e) end
+    ev:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    ev:SetScript("OnEvent", function(_, event, _, _, spellId)
+        if event == "UNIT_SPELLCAST_SUCCEEDED" then
+            Try("sleeping bag use", function()
+                local getSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+                local bagSpell, bagSpellId
+                if getSpell then bagSpell, bagSpellId = getSpell(BAG_ITEM) end
+                local name = spellId and SpellName(spellId)
+                if name and (spellId == bagSpellId or name == bagSpell
+                    or name:lower():find("sleeping bag", 1, true)) then
+                    usedAt, gaveUp = GetTime(), nil
+                end
+            end)
+        else
+            stoodAt, gaveUp = GetTime(), nil
+            if event == "PLAYER_STARTED_MOVING" then Stop() end
+        end
+    end)
+
+    -- Seconds left when the reminder is due, else nil. Second value: true the first time it comes
+    -- up for this buff (for the sound). Waits until after combat, when you can use the bag.
+    local reminded = false
+    function Nap.Due()
+        if not db.napRemind or AtMaxLevel() or UnitAffectingCombat("player")
+            or UnitIsDeadOrGhost("player") or not CarriesSleepingBag() then return nil end
+        local n, ends = RestedStacks()
+        local left = n and n > 0 and ends and ends - GetTime()
+        if not left or left <= 0 or left > (db.napRemindMin or 5) * 60 then
+            if n then reminded = false end
+            return nil
+        end
+        local first = not reminded
+        reminded = true
+        return left, first
+    end
 end
 
 local MAINHAND_SLOT = 16
@@ -758,6 +973,7 @@ local wasShowing = false
 Update = function()
     if not db then return end
     if Hunter then Try("aspect icon", Hunter.UpdateAspectIcon) end
+    Try("sleeping bag countdown", Nap.Tick)
     if not db.locked then
         line1:SetText("|cffabd473TonyTools|r warnings")
         line2:SetText("Drag me, then lock in /tony")
@@ -786,7 +1002,15 @@ Update = function()
     end)
     -- any class: sleeping bag XP buff missing or under 3 stacks (only if you carry the bag).
     -- The buff only adds XP, so it's no use at max level and the warning stops there.
+    -- Quiet while the countdown is up: you're already on the bag.
     Try("well rested", function()
+        if Nap.active then return end
+        local left, first = Nap.Due()
+        if left then
+            msgs[#msgs + 1] = "|cff60b0ffWELL RESTED ENDS IN " .. Nap.Clock(left) .. "|r |cffc0c0c0(sleeping bag)|r"
+            msgs.sound = first
+            return
+        end
         if db.wellRested and not ShouldSuppress() and not UnitAffectingCombat("player")
             and not AtMaxLevel() and CarriesSleepingBag() then
             local stacks = RestedStacks()
@@ -824,7 +1048,7 @@ Update = function()
         line4:SetText(msgs[4] or "")
         line5:SetText(msgs[5] or "")
         warn:Show()
-        if not wasShowing and db.sound then
+        if (not wasShowing or msgs.sound) and db.sound then
             PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master")
         end
         wasShowing = true
@@ -2726,6 +2950,7 @@ local function ApplyScale()
     local scale = db.scale or 1
     warn:SetScale(scale)
     todo:SetScale(scale)
+    Nap.frame:SetScale(scale)
     if Hunter then Hunter.aspectFrame:SetScale(scale); Hunter.petAlert:SetScale(scale) end
 end
 
@@ -2986,8 +3211,6 @@ Check("sound", "Play sounds for warnings and training")
 Check("fishing", "Warn: fishing pole in combat", nil, "Warns when a fight starts with a fishing pole equipped.")
 Check("wellFed", "Warn when not Well Fed")
 Check("wellFedCombatOnly", "Only in combat", 24)
-Check("wellRested", "Warn when not Well Rested", nil,
-    "The Cozy Sleeping Bag's XP buff (up to 3 stacks). Only when the bag is in your bags; stops at max level.")
 Check("tracking", "Warn when not tracking herbs/minerals", nil,
     "Once you've learned Find Herbs (Herbalism) or Find Minerals (Mining). Out of combat; still shows while mounted.")
 Check("minimap", "Show minimap button (todo list)")
@@ -3175,6 +3398,43 @@ masqueNote:SetText(Masque and (isHunter and "Icon skins: Masque > TonyTools (Dat
         or "Icon skins: Masque > TonyTools (Data Bar)")
     or (isHunter and "Install Masque to skin the bar and aspect icons" or "Install Masque to skin the bar icons"))
 
+y = y - 40
+
+Header("Sleeping bag (Well Rested)")
+Check("wellRested", "Warn when not Well Rested", nil,
+    "The Cozy Sleeping Bag's XP buff (up to 3 stacks). Only when the bag is in your bags; stops at max level.")
+Check("napTimer", "Countdown while on the bag", nil,
+    "Time left for each of the 3 stacks, and the total, while you lie on the sleeping bag. Works on a party member's bag too.")
+Check("napRemind", "Remind me before it runs out", nil,
+    "Shows a warning with the time left. Out of combat, when the bag is in your bags; stops at max level.")
+do
+    local label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    label:SetPoint("TOPLEFT", 46 + colX, y - 6)
+    label:SetText("Remind me")
+    local box = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+    box:SetSize(36, 20)
+    box:SetPoint("LEFT", label, "RIGHT", 10, 0)
+    box:SetAutoFocus(false)
+    box:SetNumeric(true)
+    box:SetMaxLetters(3)
+    local suffix = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    suffix:SetPoint("LEFT", box, "RIGHT", 6, 0)
+    suffix:SetText("minutes before")
+    local function Save(self)
+        local n = tonumber(self:GetText())
+        if n and n >= 1 and n <= 119 then db.napRemindMin = math.floor(n) end
+        self:SetText(tostring(db.napRemindMin))
+        self:ClearFocus()
+        Update()
+    end
+    box:SetScript("OnEnterPressed", Save)
+    box:SetScript("OnEditFocusLost", Save)
+    box:SetScript("OnEscapePressed", function(self)
+        self:SetText(tostring(db.napRemindMin)); self:ClearFocus()
+    end)
+    Nap.box = box
+end
+
 -- buttons
 local lockBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 lockBtn:SetSize(130, 24)
@@ -3187,6 +3447,7 @@ resetBtn:SetText("Reset to defaults")
 local function RefreshPanel()
     for key, cb in pairs(checks) do cb:SetChecked(db[key]) end
     UpdateSwatches()
+    Nap.box:SetText(tostring(db.napRemindMin))
     if isHunter then
         -- grey out the combat-only option when the aspect warning is off
         if db.aspect then checks.aspectCombatOnly:Enable() else checks.aspectCombatOnly:Disable() end
@@ -3585,6 +3846,23 @@ SlashCmdList.TONYTOOLS = function(input)
             db.wellRested and "on" or "off", CarriesSleepingBag() and "found" or "not in bags",
             tostring(RestedStacks()), UnitLevel("player") or 0, MaxLevel(),
             AtMaxLevel() and ": max level, so it stays quiet" or ""))
+    elseif cmd == "bagtimer" then
+        if arg == "test" then
+            Nap.Test()
+            Print("sleeping bag countdown preview (sped up)")
+            return
+        end
+        db.napTimer = not db.napTimer
+        Print("sleeping bag countdown " .. (db.napTimer and "on" or "off") .. " (/tony bagtimer test for a preview)")
+    elseif cmd == "bagremind" then
+        local n = tonumber(arg)
+        if n and n >= 1 and n <= 119 then
+            db.napRemindMin, db.napRemind = math.floor(n), true
+        elseif arg == "on" or arg == "off" then
+            db.napRemind = (arg == "on")
+        end -- no argument: just show the status
+        Print(("Well Rested reminder %s, %d min before it runs out (/tony bagremind on|off, or minutes 1-119)"):format(
+            db.napRemind and "on" or "off", db.napRemindMin))
     elseif cmd == "fishing" then
         db.fishing = not db.fishing
         Print("fishing pole warning " .. (db.fishing and "on" or "off"))
@@ -3626,7 +3904,7 @@ SlashCmdList.TONYTOOLS = function(input)
         db.locked = true; ApplyLock()
     else
         Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | pethealth [on|off|%] | petsound [on|off|1-4|test] | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
-            .. (playerClass == "SHAMAN" and "imbue | " or "") .. "fed | rested | tracking | errors [clear] | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+            .. (playerClass == "SHAMAN" and "imbue | " or "") .. "fed | rested | bagtimer [test] | bagremind [on|off|min] | tracking | errors [clear] | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end
