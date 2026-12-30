@@ -2,7 +2,9 @@
 
 Vickus's personal World of Warcraft addon for WoW Forever (interface 16001).
 
-![The data bar along the top of the screen, with the XP bar under it](screenshots/databar.png)
+![The data bar along the top of the screen](screenshots/databar.png)
+
+![The same bar with a different background and border colour](screenshots/databar-teal.png)
 
 ![The settings window (/tony)](screenshots/settings.png)
 
@@ -58,11 +60,9 @@ ammo on the bar) only load on hunters.
 
 TonyTools works with [Masque](https://www.curseforge.com/wow/addons/masque), the addon that reskins action buttons and icons. Masque is optional, and it isn't included in the TonyTools zip. Install it separately (plus any skin packs you like) if you want it.
 
-The same data bar with two different Masque skins:
+The data bar with a round Masque skin:
 
-![Data bar with a square Masque skin](screenshots/databar.png)
-
-![Data bar with a round Masque skin](screenshots/databar-round.png)
+![Data bar with a round Masque skin](screenshots/databar.png)
 
 **How to change the look**
 
