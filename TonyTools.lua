@@ -815,9 +815,24 @@ do
 
     local function Stop() start, refresh, doneAt = nil, nil, nil end
 
+    -- In combat the game hides your speed from addons (even comparing it is an error), so fall
+    -- back to the started/stopped moving events whenever it can't be read.
+    local walking = false
+    local function Moving()
+        local ok, res = pcall(function() return (GetUnitSpeed("player") or 0) > 0 end)
+        if ok then return res end
+        return walking
+    end
+
     -- Works out where we are. True while the countdown should be on screen.
     local function Track(now)
-        local moving = (GetUnitSpeed and (GetUnitSpeed("player") or 0) > 0)
+        -- No naps in combat, and much of what's read below is hidden then: don't touch any of it.
+        if UnitAffectingCombat("player") then
+            Stop()
+            stoodAt, auraAt, usedAt, gaveUp = now, nil, nil, nil
+            return false
+        end
+        local moving = Moving()
         if moving then stoodAt, gaveUp = now, nil end
         local n, _, applied = RestedStacks()
         if n then
@@ -839,7 +854,7 @@ do
             auraAt, usedAt = nil, nil
             if not doneAt then Stop() end
         end
-        if moving or UnitAffectingCombat("player") or UnitIsDeadOrGhost("player")
+        if moving or UnitIsDeadOrGhost("player")
             or (IsMounted and IsMounted()) or AtMaxLevel() then
             Stop()
             return false
@@ -889,6 +904,15 @@ do
         Nap.Tick()
     end
 
+    -- For /tony bagtimer: what the countdown can see right now
+    function Nap.Status()
+        if AtMaxLevel() then return "max level, so it stays hidden" end
+        if UnitAffectingCombat("player") then return "in combat, so it's hidden" end
+        local n = RestedStacks()
+        return ("bag effect on you: %s, Well Rested stacks: %s, counting: %s"):format(
+            BagAura() and "yes" or "no", n and tostring(n) or "can't read", start and "yes" or "no")
+    end
+
     local wait = 0
     f:SetScript("OnUpdate", function(_, elapsed)
         wait = wait + elapsed
@@ -902,6 +926,7 @@ do
     ev:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
     ev:SetScript("OnEvent", function(_, event, _, _, spellId)
         if event == "UNIT_SPELLCAST_SUCCEEDED" then
+            if UnitAffectingCombat("player") then return end -- the bag can't be used in combat
             Try("sleeping bag use", function()
                 local getSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
                 local bagSpell, bagSpellId
@@ -914,7 +939,8 @@ do
             end)
         else
             stoodAt, gaveUp = GetTime(), nil
-            if event == "PLAYER_STARTED_MOVING" then Stop() end
+            walking = event == "PLAYER_STARTED_MOVING"
+            if walking then Stop() end
         end
     end)
 
@@ -3852,8 +3878,9 @@ SlashCmdList.TONYTOOLS = function(input)
             Print("sleeping bag countdown preview (sped up)")
             return
         end
-        db.napTimer = not db.napTimer
-        Print("sleeping bag countdown " .. (db.napTimer and "on" or "off") .. " (/tony bagtimer test for a preview)")
+        if arg == "on" or arg == "off" then db.napTimer = (arg == "on") end -- no argument: just show the status
+        Print(("sleeping bag countdown %s (/tony bagtimer on|off|test). %s"):format(
+            db.napTimer and "on" or "off", Nap.Status()))
     elseif cmd == "bagremind" then
         local n = tonumber(arg)
         if n and n >= 1 and n <= 119 then
@@ -3904,7 +3931,7 @@ SlashCmdList.TONYTOOLS = function(input)
         db.locked = true; ApplyLock()
     else
         Print("/tony opens settings. Also: " .. (isHunter and "aspect | combat | ammo [number] | pet | pethealth [on|off|%] | petsound [on|off|1-4|test] | trueshot | aspecticon [size] | cheetah | cheetahwarn | " or "")
-            .. (playerClass == "SHAMAN" and "imbue | " or "") .. "fed | rested | bagtimer [test] | bagremind [on|off|min] | tracking | errors [clear] | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
+            .. (playerClass == "SHAMAN" and "imbue | " or "") .. "fed | rested | bagtimer [on|off|test] | bagremind [on|off|min] | tracking | errors [clear] | bar | xp | rep | scale [%] | colour [reset] | border | bordercolour [reset] | blizzxp | fishing | todo [text] | minimap | profs | sound | lock | unlock")
         return
     end
     if panel:IsShown() then RefreshPanel() end
